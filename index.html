@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Desk Machines</title>
+    <style>
+      :root {
+        --hud-fg: #f2f5f7;
+        --hud-dim: #9fb0bb;
+        --hud-bg: rgba(12, 16, 20, 0.62);
+        --accent: #ffcc4d;
+      }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; height: 100%; background: #10141a; overflow: hidden; }
+      body { font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; }
+      #app { position: fixed; inset: 0; }
+      #stage { position: absolute; inset: 0; display: block; }
+
+      #hud { position: absolute; inset: 0; pointer-events: none; color: var(--hud-fg); }
+      .panel {
+        position: absolute;
+        background: var(--hud-bg);
+        border: 1px solid rgba(255, 255, 255, 0.10);
+        border-radius: 6px;
+        padding: 10px 12px;
+        font-size: 12px;
+        line-height: 1.55;
+        white-space: pre;
+        max-width: 46%;
+        backdrop-filter: blur(3px);
+      }
+      #panel-title { top: 14px; right: 14px; text-align: right; }
+      #panel-title .name { font-size: 15px; letter-spacing: 0.14em; color: var(--accent); }
+      #panel-standings { top: 14px; left: 14px; min-width: 250px; max-width: 40%; }
+      #panel-tele { top: 176px; left: 14px; min-width: 250px; max-width: 48%; }
+      #panel-help { bottom: 14px; left: 14px; }
+      #panel-mode { bottom: 14px; right: 14px; text-align: right; }
+      #paused, #raceover {
+        position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+        padding: 14px 22px; border-radius: 8px; background: var(--hud-bg);
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        font-size: 14px; letter-spacing: 0.1em; text-align: center; display: none;
+        white-space: nowrap;
+      }
+      #raceover { border-color: rgba(255, 204, 77, 0.45); }
+      #raceover .name { font-size: 16px; letter-spacing: 0.16em; color: var(--accent); }
+      .dim { color: var(--hud-dim); }
+      .warn { color: #ff8f6b; }
+      .leader { color: var(--accent); }
+      .gap { color: var(--hud-dim); }
+      .done { color: #9de2a7; }
+      .out { color: #ff6b6b; }
+      .dot { font-size: 10px; }
+      .bar {
+        display: inline-block; width: 42px; height: 6px; margin-left: 2px;
+        border: 1px solid rgba(255, 255, 255, 0.25); vertical-align: middle;
+      }
+      .bar i { display: block; height: 100%; background: #ff6b6b; }
+    </style>
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="stage"></canvas>
+      <div id="hud">
+        <div class="panel" id="panel-title"></div>
+        <div class="panel" id="panel-standings"></div>
+        <div class="panel" id="panel-tele"></div>
+        <div class="panel" id="panel-help"></div>
+        <div class="panel" id="panel-mode"></div>
+        <div id="paused"></div>
+        <div id="raceover"></div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
