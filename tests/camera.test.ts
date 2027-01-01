@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CFG } from '../src/config';
-import { createCar } from '../src/sim/car';
+import { createCar, carCorners, forwardOf } from '../src/sim/car';
 import {
   aimAtPack,
   clampTargetToDesk,
@@ -9,7 +9,7 @@ import {
   packOf,
   CameraRig,
 } from '../src/render/cameraRig';
-import { baselineFrame, carIsInFrame } from '../src/sim/visibility';
+import { baselineFrame, carIsInFrame, projectToScreen } from '../src/sim/visibility';
 import type { CarState } from '../src/sim/types';
 
 const FRAME = { w: CFG.camera.frameW, h: CFG.camera.frameH };
@@ -43,6 +43,25 @@ function withDeskLimit(body: () => void): void {
 function heldBy(target: { x: number; z: number }, cars: CarState[]): number {
   const frame = baselineFrame(target.x, target.z);
   return cars.filter((car) => carIsInFrame(car, frame)).length;
+}
+
+/**
+ * The lead-hold promise (§5.2): the whole projected quad **and** `camera.leadForwardBuffer` of desk ahead of its nose
+ * inside the frame. Strictly stricter than `carIsInFrame`, which is the trailer-side overlap test of §5.3 — a car
+ * held by its nose is visible, but it is *not* being led.
+ */
+function leadHeld(lead: CarState, target: { x: number; z: number }): boolean {
+  const frame = baselineFrame(target.x, target.z);
+  const halfW = FRAME.w / 2 + CFG.visibility.frameMargin;
+  const halfH = FRAME.h / 2 + CFG.visibility.frameMargin;
+  const fwd = forwardOf(lead.heading);
+  const buffer = CFG.camera.leadForwardBuffer;
+  const corners = carCorners(lead);
+  const points = [...corners, ...corners.map((c) => ({ x: c.x + fwd.x * buffer, z: c.z + fwd.z * buffer }))];
+  return points.every((p) => {
+    const s = projectToScreen(p.x, lead.y, p.z, frame);
+    return Math.abs(s.sx) <= halfW && Math.abs(s.sy) <= halfH;
+  });
 }
 
 describe('pack centroid (§5.2)', () => {
@@ -204,13 +223,14 @@ describe('the cars, not the desk, decide where the frame sits (§5.2)', () => {
     expect(carIsInFrame(lead, baselineFrame(target.x, target.z))).toBe(true);
   });
 
-  it('holds the lead car on every frame of a moving heat, judged on the frozen frame the sim steps against (§5.2, §5.3)', () => {
+  it('holds the lead car wholly, with its forward buffer, on every frame of a moving heat, judged on the frozen frame the sim steps against (§5.2, §5.3)', () => {
     // The game loop updates the rig once per presentation frame and steps the sim twice against that frame. A lead
     // car driving at full pace out of the pack is the case where the damped follow can lag the aim: the presented
-    // target is clamped into the lead's hold band with slack, so no tick of the heat may see the lead out of frame.
-    const lead = carAt(0, -1.4, -1.05);
+    // target is clamped into the lead's hold band with slack, so no tick of the heat may see the lead — or the road
+    // a car length ahead of its nose — spill over the frame edge.
+    const lead = carAt(0, -1.4, -1.05, Math.PI / 2); // heading east, the way it is driving
     lead.progress = 40;
-    const trailer = carAt(1, -1.4, -0.37);
+    const trailer = carAt(1, -1.4, -0.37, Math.PI / 2);
     trailer.progress = 39;
     const cars = [lead, trailer];
     const rig = new CameraRig();
@@ -219,14 +239,14 @@ describe('the cars, not the desk, decide where the frame sits (§5.2)', () => {
     let offFrames = 0;
     for (let t = 0; t < 180; t += 1 / 60) {
       // the sim reads the previous presented target while the lead keeps driving east along lane 1
-      if (!carIsInFrame(lead, baselineFrame(target.x, target.z))) offFrames++;
+      if (!leadHeld(lead, target)) offFrames++;
       lead.pos.x = Math.min(1.45, lead.pos.x + 2.0 / 60);
       lead.vx = 2.0;
       trailer.pos.x = Math.min(1.2, trailer.pos.x + 1.0 / 60);
       target = rig.update(cars, lead, FRAME, 1 / 60);
     }
     expect(offFrames).toBe(0);
-    expect(carIsInFrame(lead, baselineFrame(target.x, target.z))).toBe(true);
+    expect(leadHeld(lead, target)).toBe(true);
   });
 
   it('keeps holding the lead car after it finishes and the heat runs on for the rest (§5.2, §6.2)', () => {
@@ -243,10 +263,10 @@ describe('the cars, not the desk, decide where the frame sits (§5.2)', () => {
     rig.resetToPack([chaser]); // the camera is on the pack, far from the parked winner
     let target = rig.current();
     for (let t = 0; t < 120; t += 1 / 60) target = rig.update(cars, undefined, FRAME, 1 / 60);
-    expect(carIsInFrame(winner, baselineFrame(target.x, target.z))).toBe(true);
+    expect(leadHeld(winner, target)).toBe(true);
   });
 
-  it('holds the lead car by its projected quad, so an airborne lead is not let out of the frame (§5.2, §5.3)', () => {
+  it('holds the lead car wholly by its projected quad, so an airborne lead is not let out of the frame (§5.2, §5.3)', () => {
     // the hold band must use the same corners and height term `carIsInFrame` uses: a car at height reads *higher* on
     // screen, so a band computed from the ground quad holds a car the frame has already lost.
     const lead = carAt(0, 0, -1.18); // against the far edge, about to be dropped out of the top of the frame
@@ -263,7 +283,7 @@ describe('the cars, not the desk, decide where the frame sits (§5.2)', () => {
     rig.reset(anchor.x, anchor.z);
     let target = rig.current();
     for (let t = 0; t < 60; t += 1 / 60) target = rig.update(cars, lead, FRAME, 1 / 60);
-    expect(carIsInFrame(lead, baselineFrame(target.x, target.z))).toBe(true);
+    expect(leadHeld(lead, target)).toBe(true);
   });
 
   it('still holds the lead car when the optional desk-edge limit is on', () => {

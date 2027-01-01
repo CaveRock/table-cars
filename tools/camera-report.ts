@@ -11,11 +11,13 @@
  * two cars on opposite lanes of the serpentine, ~2 m of desk apart, which a 1.8 m frame cannot hold.
  */
 import { CFG } from '../src/config.ts';
-import { CameraRig, computeFrame, frameFootprint, packOf } from '../src/render/cameraRig.ts';
+import { CameraRig, computeFrame, frameFootprint, packOf, type FrameSize } from '../src/render/cameraRig.ts';
+import { carCorners, forwardOf } from '../src/sim/car.ts';
 import { followTrackIntent, frameKeepScale } from '../src/sim/driverAssist.ts';
 import { leaderOf } from '../src/sim/elimination.ts';
 import { DESK_PROPS } from '../src/sim/props.ts';
 import { createSim, stepSim, type SimState } from '../src/sim/state.ts';
+import { projectToScreen } from '../src/sim/visibility.ts';
 
 const DT = CFG.physics.dt;
 const MAX_TIME = 180;
@@ -30,6 +32,24 @@ const ASPECT = 16 / 9;
 type CameraMode = 'centroid' | 'leader';
 /** CFG is `as const`, so switching the tunables for the comparison goes through a writable view of them. */
 const camera = CFG.camera as { mode: CameraMode; frameOnDesk: boolean };
+
+/**
+ * The lead-hold promise (§5.2): the whole projected quad **and** `camera.leadForwardBuffer` of desk ahead of its nose
+ * inside the frame. Stricter than `carIsInFrame`'s overlap test, which is the trailer-side visibility language (§5.3) —
+ * a car visible by its nose is racing, but it is not being led.
+ */
+function leadFullyHeld(lead: { id: number; pos: { x: number; z: number }; heading: number; y: number }, target: { x: number; z: number }, frame: FrameSize): boolean {
+  const halfW = frame.w / 2 + CFG.visibility.frameMargin;
+  const halfH = frame.h / 2 + CFG.visibility.frameMargin;
+  const fwd = forwardOf(lead.heading);
+  const buffer = CFG.camera.leadForwardBuffer;
+  const corners = carCorners(lead);
+  const points = [...corners, ...corners.map((c) => ({ x: c.x + fwd.x * buffer, z: c.z + fwd.z * buffer }))];
+  return points.every((p) => {
+    const s = projectToScreen(p.x, lead.y, p.z, { targetX: target.x, targetZ: target.z, w: frame.w, h: frame.h });
+    return Math.abs(s.sx) <= halfW && Math.abs(s.sy) <= halfH;
+  });
+}
 
 /**
  * `keep: false` is the human case: cars driven on the centreline with a wide pace spread and no bot frame-keeping,
@@ -154,11 +174,12 @@ function runHeat({ mode, onDesk, keep }: { mode: CameraMode; onDesk: boolean; ke
       }
       if (!live.some((car) => car.onScreen)) nobodyHome++;
 
-      // the lead rule (§5.2): the frame must hold the car at the front of the race — finished included — every frame
+      // the lead rule (§5.2): the frame must fully contain the car at the front of the race — finished included —
+      // plus its forward buffer, every frame
       const front = sim.cars
         .filter((car) => car.state !== 'out')
         .reduce((best, car) => (car.progress > best.progress ? car : best), sim.cars[0]!);
-      if (front.onScreen) leadHome++;
+      if (leadFullyHeld(front, target, frame)) leadHome++;
       else leadOut++;
 
       const meanX = live.reduce((s, c) => s + c.pos.x, 0) / live.length;

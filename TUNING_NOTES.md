@@ -33,6 +33,17 @@ with 1 offscreen out per heat — the rule still outs trailers, never the leader
 frame of a moving heat judged on the frozen frame, the finished leader still held while a chaser races, and an airborne lead
 held by its projected quad.
 
+**Follow-up (same playtest): "held" had become "a toe in the frame".** A car 2 cm past the frame edge was still counted as
+held, which reads as the lead being partly off screen. The hold band is now an explicit **containment** band — the whole
+projected quad inside the frame — and for the lead car it contains the quad *plus `camera.leadForwardBuffer` 0.11 m*
+(one car length, `2 × desk.carHalfLength`) of desk ahead of its nose: the lead perk is being fully visible with a car
+length of road to see into. The strict band is imposed only on the lead (aim, urgency, and the presented-target clamp);
+the lenient overlap test (`carIsInFrame`, out only when the whole quad is off screen) stays exactly where the game's
+fairness needs it — the trailer-side elimination of §5.3. The camera report now measures the lead by containment + buffer:
+still 0 % off frame in every framing; the trade is a few points of trailer frame time (car 1 77.6 % → 72.2 %), the aim
+spending a little more of the frame on the road in front of the leader. Guarded by the `leadHeld` helper in
+`tests/camera.test.ts` (whole quad + buffer points inside the frustum on the frozen frame, every tick of a moving heat).
+
 ## Pace dial on the setup screen (`car.paceMin`, `src/ui/setup.ts`, `src/sim/car.ts`)
 
 **New `car.paceMin: 0.1`** (§14). The setup screen gained a slider whose **top end is the §14 car** — 100 % is

@@ -120,6 +120,13 @@ export const CFG = {
      * neither can ever put the lead car over the frame edge. Metres.
      */
     leadHoldMargin: 0.05,
+    /**
+     * Visible desk the frame keeps in front of the lead car (§5.2): the lead perk is being **fully** visible with this
+     * much road to see into — one car length ahead of its nose, contained inside the frame like the car itself.
+     * It is one car length (2 × `desk.carHalfLength`), and it is a lead-hold rule only: the trailer-side
+     * out-of-view test (§5.3) stays the deliberate overlap test it has always been. Metres.
+     */
+    leadForwardBuffer: 0.11,
     leaderHysteresisGap: 0.12,
     leaderHysteresisTime: 0.4,
   },

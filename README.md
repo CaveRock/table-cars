@@ -149,9 +149,9 @@ game's own interleaving — the rig ticks once per 60 Hz presentation frame and 
 
 | framing | frame filled by desk | frames with **no** car on frame | car 0 / car 1 on frame | target off the pack centre (mean / worst) |
 |---|---|---|---|---|
-| centroid, pack aim + centring + **lead held (live)** | 81 % | **0 %** | **100 %** / 77.6 % | 0.30 / 1.20 m |
+| centroid, pack aim + centring + **lead held wholly, with forward buffer (live)** | 80 % | **0 %** | **100 %** / 72.2 % | 0.34 / 1.23 m |
 | centroid, pack aim + centring, lead *not* held (the previous live rule) | 80 % | 0 % | 99.2 % / 74.6 % | 0.31 / 1.21 m |
-| centroid, pack aim + centring, desk limit on | 100 % | 0 % | 100 % / 77.6 % | 0.38 / 1.17 m |
+| centroid, pack aim + centring, desk limit on | 100 % | 0 % | 100 % / 72.9 % | 0.40 / 1.20 m |
 | centroid, pack aim, no centring term | 85 % | 0.16 % | 90.4 % / 83.7 % | — |
 | centroid, bare (no pack aim), desk limit on | 100 % | 10.8 % | 69.8 % / 81.7 % | — |
 | leader, back bias, desk limit on (the M5 rule) | 100 % | 0 % | 100 % / 65.8 % | 0.45 / 0.83 m |
@@ -179,10 +179,13 @@ game's own interleaving — the rig ticks once per 60 Hz presentation frame and 
   (the aim can sit on the band's edge, the damped follow chases it with lag, and the sim reads the frame frozen at the top of the tick — the lab hid this by
   stepping the rig per 1/120 s while `main.ts` moves it once per 60 Hz frame); the band ignored car height, so an airborne lead slipped out of a frame the rig
   believed it held; and the hold dropped the car at the finish line, so a leader who took the flag while trailers kept racing (§6.2) watched the rest of the heat
-  from off frame. The hold is now enforced on the presented target (clamped into the lead's band with `camera.leadHoldMargin` 0.05 m of slack), the band is the exact
-  mirror of `carIsInFrame` including its height projection, the held set is every car not eliminated, and the front car is the top of the standings,
-  **finished included** — the perk follows the leader past the line. Measured at the game's own interleaving: the lead is off frame **0 %** in every framing,
-  while a trailer still drains to one `offscreen` out per heat — the rule outs trailers, never the leader.
+  from off frame. The hold is now enforced on the presented target (clamped into the lead's band with `camera.leadHoldMargin` 0.05 m of slack), the band is computed
+  from the car's *projected* quad including its height term, the held set is every car not eliminated, and the front car is the top of the standings,
+  **finished included** — the perk follows the leader past the line. And the hold is **containment, not a toe in the frame**: the lead perk is being *fully* visible
+  with `camera.leadForwardBuffer` — one car length — of desk ahead of the nose also inside the frame. The lenient overlap test stays exactly where the fairness of the
+  game needs it, on the trailer side: §5.3 elimination still outs a car only when its whole quad is off screen. Measured at the game's own interleaving, with the report
+  now judging the lead by containment + buffer: the lead is off frame **0 %** in every framing, while a trailer still drains to one `offscreen` out per heat — the rule
+  outs trailers, never the leader.
 - **At the start line, centring the cars and centring the desk are not the same point, and the spec centres the cars.** The grid sits 0.25 m from the desk's left edge
   (x = −1.55 against the edge at −1.80) and the frame is 1.7–1.9 m across, so a frame centred on the grid shows 0.57 m of void at the left frame edge; centring the
   desk instead would push the cars to −0.73 / −0.53 of the frame width, which is the worse failure. `tools/camera-report.ts` prints the grid case: target exactly on

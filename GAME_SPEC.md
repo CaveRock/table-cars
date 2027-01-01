@@ -203,9 +203,9 @@ it. That centroid is an **anchor**, then three things act on it (`render/cameraR
 4. **The hold is enforced on the presented target, not just on the aim** (playtest fix, `CameraRig.enforceLeadHold`): after the damped follow, the target is
    clamped back into the lead car's band with `camera.leadHoldMargin` (0.05 m) of slack. The follow lags the aim it seeks, and the out-of-view rule reads the frame
    the tick it steps in — at framings where the aim sits on the edge of the lead's band, that lag was enough to spill the lead car over the frame edge. The clamp makes
-   the lead's place on screen an invariant of the frame the player sees. The band itself is the exact mirror of `carIsInFrame` (§5.3): same corners, same margin, and the
+   the lead's place on screen an invariant of the frame the player sees. The band is a **containment** band — the car's whole quad inside the frame — computed on the same projection `carIsInFrame` uses (§5.3): same corners, same margin, and the
    same height projection — an airborne lead (or one standing on the ruler bridge) reads *higher* on screen, so a band computed from the ground quad can hold a car the
-   frame has already lost. The held set is every car not eliminated and the front car is the **top of the standings, finished included**: the perk belongs to the car
+   frame has already lost. For the lead car the band is stricter still: the frame must contain the quad *plus `camera.leadForwardBuffer` (0.11 m — one car length) of desk ahead of its nose* — being in the lead is worth being fully visible with a car length of road to see into, not a toe in the frame, and the lenient overlap test stays exactly where the fairness of the game needs it, on the trailer-side elimination test of §5.3. The held set is every car not eliminated and the front car is the **top of the standings, finished included**: the perk belongs to the car
    leading the race, so when the leader takes the flag while the trailers keep racing for their own positions (§6.2), the camera follows the leader off the line instead
    of dropping them. `main.ts` runs the rig before the sim substeps, so the sim's out-of-view test always runs against the frame being presented.
 
@@ -947,6 +947,7 @@ window resizing mid-race changes fairness — resizing during a race is blocked 
 | `camera.emptyFrameUrgency` | 3× | how much faster the follow runs while the frame does not hold the lead car, or has drifted off the pack centre (§5.2) |
 | `camera.centreTolerance` | 0.30 m | how far the frame may drift from the pack centrepoint before the follow is urged back (§5.2) |
 | `camera.leadHoldMargin` | 0.05 m | slack the presented target keeps inside the lead car's hold band, so follow lag cannot spill the lead over the frame edge (§5.2) |
+| `camera.leadForwardBuffer` | 0.11 m | desk the frame keeps visible ahead of the lead car's nose — one car length, containment-included in the lead hold (§5.2) |
 | `camera.frameW/frameH` | 1.80 / 1.02 m | fixed ortho frame |
 | `camera.pitch` | 52° | view angle |
 | `camera.backBias` | 0.20 m | extra room behind the leader |

@@ -125,39 +125,54 @@ export function frameLeadCar(cars: CarState[]): CarState | undefined {
 }
 
 /**
- * Where the target has to sit on one axis for one car to be inside the frame: the frame's edge has to reach the
- * car's far corner and its near corner. This is the **exact mirror of `carIsInFrame`** (§5.3) — same corners, same
- * forgiveness margin, and the same height term: screen height is `(y − desk)·cos(pitch) − (z − targetZ)·sin(pitch)`,
- * so an airborne car (or one standing on the ruler bridge) needs a lower z-target than the same car grounded. With
- * the band computed from the ground quad instead, the rig believes it holds a jumping lead while the frame does not,
- * and the urgency never fires to catch it.
+ * Where the target has to sit on one axis for one car to be inside the frame, on the same projection `carIsInFrame`
+ * uses (§5.3): same corners, same forgiveness margin, and the same height term — screen height is
+ * `(y − desk)·cos(pitch) − (z − targetZ)·sin(pitch)`, so an airborne car (or one standing on the ruler bridge) needs a
+ * lower z-target than the same car grounded. Computed from the ground quad instead, the rig believes it holds a
+ * jumping lead while the frame does not, and the urgency never fires to catch it.
+ *
+ * This band is the *framing* language: "held" means the whole quad is inside the frame. It is deliberately stricter than
+ * `carIsInFrame`, which is the *elimination* language of §5.3 — a trailer visible by a sliver is still racing, but it is
+ * not being framed. `holdQuad = true` is the lead car's stricter band: the frame must contain the quad *plus
+ * `camera.leadForwardBuffer` of desk ahead of its nose*, so leading is worth being fully visible with a car length of
+ * road to see into, not a toe in the frame. The aim, the urgency, and the presented-target clamp all impose it on the
+ * lead car only.
  */
-function carIntervalOnAxis(car: CarState, axis: 'x' | 'z', frame: FrameSize): { lo: number; hi: number; center: number } {
+function carIntervalOnAxis(
+  car: CarState,
+  axis: 'x' | 'z',
+  frame: FrameSize,
+  holdQuad = false,
+): { lo: number; hi: number; center: number } {
   const margin = CFG.visibility.frameMargin;
-  let min = Infinity;
-  let max = -Infinity;
+  const fwd = forwardOf(car.heading);
+  const buffer = holdQuad ? CFG.camera.leadForwardBuffer : 0;
+  let xMin = Infinity;
+  let xMax = -Infinity;
+  let zMin = Infinity;
+  let zMax = -Infinity;
   for (const corner of carCorners(car)) {
-    const at = axis === 'x' ? corner.x : corner.z;
-    min = Math.min(min, at);
-    max = Math.max(max, at);
+    xMin = Math.min(xMin, corner.x);
+    xMax = Math.max(xMax, corner.x);
+    zMin = Math.min(zMin, corner.z);
+    zMax = Math.max(zMax, corner.z);
+    if (buffer > 0) {
+      xMin = Math.min(xMin, corner.x + fwd.x * buffer);
+      xMax = Math.max(xMax, corner.x + fwd.x * buffer);
+      zMin = Math.min(zMin, corner.z + fwd.z * buffer);
+      zMax = Math.max(zMax, corner.z + fwd.z * buffer);
+    }
   }
   if (axis === 'x') {
     const half = frame.w / 2 + margin;
-    return { lo: max - half, hi: min + half, center: (min + max) / 2 };
+    return { lo: xMax - half, hi: xMin + half, center: (xMin + xMax) / 2 };
   }
   // Screen space: sy = lift − z·sin(pitch) + targetZ·sin(pitch), with lift the car's height above the desk.
-  // Solving `carIsInFrame`'s overlap test for targetZ gives the band directly.
+  // Full containment: the quad's screen-top corner must stay under +h/2 and its screen-bottom corner above −h/2.
   const half = frame.h / 2 + margin;
   const lift = (car.y - CFG.desk.topY) * COS_PITCH;
-  let baseMin = Infinity;
-  let baseMax = -Infinity;
-  for (const corner of carCorners(car)) {
-    const base = lift - corner.z * SIN_PITCH;
-    baseMin = Math.min(baseMin, base);
-    baseMax = Math.max(baseMax, base);
-  }
-  const lo = (-half - baseMax) / SIN_PITCH;
-  const hi = (half - baseMin) / SIN_PITCH;
+  const lo = zMax - (half + lift) / SIN_PITCH;
+  const hi = zMin + (half - lift) / SIN_PITCH;
   return { lo, hi, center: (lo + hi) / 2 };
 }
 
@@ -289,8 +304,8 @@ export function aimAtPack(
   const spans = held.map((car) => {
     const isFront = car.id === front.id;
     return {
-      x: { ...carIntervalOnAxis(car, 'x', frame), front: isFront },
-      z: { ...carIntervalOnAxis(car, 'z', frame), front: isFront },
+      x: { ...carIntervalOnAxis(car, 'x', frame, isFront), front: isFront },
+      z: { ...carIntervalOnAxis(car, 'z', frame, isFront), front: isFront },
     };
   });
   return {
@@ -353,12 +368,12 @@ export class CameraRig {
     return { x: this.target.x, z: this.target.z };
   }
 
-  /** Is the car at the front of the pack fully inside the frame the rig is presenting right now? (§5.2, §5.3) */
+  /** Is the front car *fully* inside the presented frame, with its forward buffer, per the lead-hold rule (§5.2)? */
   private holdsLeadCar(cars: CarState[], frame: FrameSize): boolean {
     const lead = frameLeadCar(cars);
     if (!lead) return true; // nobody racing: nothing to hold, nothing to urge back
-    const x = carIntervalOnAxis(lead, 'x', frame);
-    const z = carIntervalOnAxis(lead, 'z', frame);
+    const x = carIntervalOnAxis(lead, 'x', frame, true);
+    const z = carIntervalOnAxis(lead, 'z', frame, true);
     return this.target.x >= x.lo && this.target.x <= x.hi && this.target.z >= z.lo && this.target.z <= z.hi;
   }
 
@@ -381,8 +396,8 @@ export class CameraRig {
       const hi0 = Math.min(iv.hi, limit);
       return lo0 <= hi0 ? Math.max(lo0, Math.min(hi0, value)) : value;
     };
-    this.target.x = clampAxis(this.target.x, carIntervalOnAxis(lead, 'x', frame), deskLimit(frame.w / 2, CFG.desk.halfX));
-    this.target.z = clampAxis(this.target.z, carIntervalOnAxis(lead, 'z', frame), deskLimit(halfZ, CFG.desk.halfZ));
+    this.target.x = clampAxis(this.target.x, carIntervalOnAxis(lead, 'x', frame, true), deskLimit(frame.w / 2, CFG.desk.halfX));
+    this.target.z = clampAxis(this.target.z, carIntervalOnAxis(lead, 'z', frame, true), deskLimit(halfZ, CFG.desk.halfZ));
   }
 
   /** The un-smoothed point the rig is aiming at, clamped onto the desk. */
