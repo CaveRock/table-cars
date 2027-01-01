@@ -1,3 +1,4 @@
+import { AudioEngine } from './audio/audio';
 import { CFG } from './config';
 import { GamepadManager } from './input/gamepads';
 import { createInputBus, type InputBus, type SlotDefinition } from './input/slots';
@@ -18,7 +19,7 @@ import { Hud, ordinal, type RaceResultRow, type StandingRow } from './ui/hud';
 import { claimPads, defaultSetupState, SetupScreen, type SetupState } from './ui/setup';
 
 const GAME_TITLE = 'Desk Machines';
-const MILESTONE = 'M6 — setup · countdown · gamepads · bots · safe desk';
+const MILESTONE = 'M7 — audio · liveries · combat · camera · game modes';
 
 /** §3.1: four slots, always. The setup screen decides what drives each one. */
 const CAR_COUNT = 4;
@@ -42,15 +43,24 @@ const DEMO_SPEED_SCALE = [1.0, 0.96, 0.98, 0.94];
 /** One pad manager for the page; a heat re-binds it from the setup screen's claims. */
 const pads = new GamepadManager();
 
+/** §11 audio: one engine for the page. The AudioContext may only open on a user gesture, so it wakes on the first click or keypress. */
+const audio = new AudioEngine();
+const unlockAudio = (): void => audio.ensure();
+window.addEventListener('pointerdown', unlockAudio, { once: true });
+window.addEventListener('keydown', unlockAudio, { once: true });
+
 let setupState: SetupState = defaultSetupState();
 const setup = new SetupScreen(setupEl, setupState, {
   onStart: (state) => startRace(state),
   connectedPads: () => pads.connectedPads(),
-  onOptions: (state) =>
+  onOptions: (state) => {
     hud.setMode(
       { laps: state.laps, edgeMode: state.safeDesk ? 'safe' : 'lethal', speedScale: clampSpeedScale(state.speedScale) },
       stage.frame,
-    ),
+    );
+    audio.setMuted(!state.sound); // the setup screen's sound chip is the master mute, live while the screen stands (§12)
+    audio.setVolume(state.volume);
+  },
 });
 
 let bus: InputBus | null = null;
@@ -70,7 +80,7 @@ const fx = createDeskFx();
 const markers = createFrameMarkers();
 world.scene.add(fx.group, markers.group);
 const visuals: CarVisual[] = sim.cars.map((car) => {
-  const visual = createCarVisual(CFG.players.colours[car.id] ?? 0xe0413a);
+  const visual = createCarVisual(CFG.players.colours[car.id] ?? 0xe0413a, car.id);
   world.scene.add(visual.group, visual.shadow, visual.marker);
   return visual;
 });
@@ -133,6 +143,10 @@ function startRace(state: SetupState, options: RaceOptions = {}, skipCountdown =
 
   raceAnnounced = false;
   paused = false;
+  lastCountdownShown = null;
+  nextWarnAt = 0;
+  audio.setMuted(!state.sound);
+  audio.setVolume(state.volume);
   setup.hide(); // the setup screen is a screen, not a chrome: it must not sit over the countdown or the heat (§12)
   hud.clearRaceOver();
   hud.setCountdown(null);
@@ -178,6 +192,9 @@ function heatOptionsShown(): { laps: number; edgeMode: DeskEdgeMode; speedScale:
 }
 
 const countdown = new Countdown();
+/** countdown cue bookkeeping (§11): which numeral is on screen, and when the out-of-view warning beeps next (sim time) */
+let lastCountdownShown: string | null = null;
+let nextWarnAt = 0;
 
 /** §6.2: what the results table says about a car that is no longer running. */
 function outNote(car: CarState): string {
@@ -284,6 +301,8 @@ declare global {
       camera(): { targetX: number; targetZ: number; packX: number; packZ: number; w: number; h: number };
       /** the loop's measured rates: RAF tick rate, presented frame rate, and the render skip the cap chose (§8.1) */
       loop(): { rafHz: number; presentedFps: number; renderSkip: number };
+      /** the audio layer's state: is the context open, and is the master muted? (§11) */
+      audio(): { opened: boolean; muted: boolean };
     };
   }
 }
@@ -348,6 +367,10 @@ if (import.meta.env.DEV) {
         presentedFps: +presentedFps.toFixed(1),
         renderSkip: renderSkip(),
       };
+    },
+    /** Audio read-out: did a gesture open the context, and is the master muted (§11)? */
+    audio() {
+      return { opened: audio.opened, muted: audio.muted };
     },
   };
 }
@@ -416,7 +439,14 @@ function frame(now: number): void {
     }
   } else if (phase === 'countdown') {
     countdown.tick(raw);
-    hud.setCountdown(countdown.display);
+    const shown = countdown.display;
+    hud.setCountdown(shown);
+    // §11: three beeps and a brighter GO, fired when the numeral changes
+    if (shown !== lastCountdownShown) {
+      if (shown === 'GO') audio.go();
+      else if (shown !== null) audio.beep();
+      lastCountdownShown = shown;
+    }
     // the waiting pad slots can still be claimed while the lights count (§3.2: claims close at GO);
     // dt 0 reads the pad manager and its labels without smoothing any key
     bus?.pollAll(0);
@@ -440,6 +470,7 @@ function frame(now: number): void {
         }
       }
       stepSim(sim, intents, CFG.physics.dt, cameraFrame);
+      audio.playEvents(sim.events); // the cues this step produced: hits, jumps, landings, rescues, laps, outs (§11)
       accumulator -= CFG.physics.dt;
       steps++;
     }
@@ -458,6 +489,12 @@ function frame(now: number): void {
   }
   // marks and puffs age with real time, and freeze with the race
   fx.update(sim.cars, paused ? 0 : raw);
+
+  // §11: engine pitch and slide noise read the live cars every frame; the engine layer runs through the countdown
+  // (cars may rev under the lights, §2) and the heat, and idles silent everywhere else
+  const enginesOn = (phase === 'racing' && !paused && !sim.raceOver) || phase === 'countdown';
+  audio.updateEngines(sim.cars, enginesOn);
+  audio.updateSlide(sim.cars, enginesOn);
 
   // the frame was already moved and applied at the top of the tick (§5.3); the hysteresis leader still drives the gaps,
   // the assist and the bots
@@ -527,6 +564,12 @@ function frame(now: number): void {
       0,
     );
     if (phase !== 'setup') hud.setOutOfView((worstOov / CFG.visibility.grace) * 0.8);
+    // §5.4/§11: while a live car is off frame past the warn threshold, a rising two-tone beep repeats faster as its clock drains
+    if (phase === 'racing' && !paused && !sim.raceOver && worstOov >= CFG.visibility.warnAt && sim.time >= nextWarnAt) {
+      audio.warn(worstOov / CFG.visibility.grace);
+      const drain = worstOov / CFG.visibility.grace;
+      nextWarnAt = sim.time + CFG.audio.warnIntervalFrom + (CFG.audio.warnIntervalTo - CFG.audio.warnIntervalFrom) * drain;
+    }
     if (showTelemetry && phase !== 'setup') {
       const telemetryCar = leader ?? raceLeader ?? sim.cars[0];
       hud.updateTelemetry({
@@ -567,6 +610,7 @@ function frame(now: number): void {
   if (sim.raceOver && !raceAnnounced && phase !== 'setup') {
     raceAnnounced = true;
     phase = 'results';
+    audio.fanfare(); // a fanfare for the winner as the results table stands (§11, §12)
     hud.setCountdown(null);
     hud.setRaceOver(
       raceResultRows(),

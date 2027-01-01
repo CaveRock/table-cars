@@ -1,6 +1,7 @@
 # Desk Machines
 
-Local-multiplayer miniature racing on a school desk (see `GAME_SPEC.md`). Currently at **M6**: the game modes. A setup screen
+Local-multiplayer miniature racing on a school desk (see `GAME_SPEC.md`). **M6** delivered the game modes; the **M7** feel pass
+has begun with the audio system (§11) — every engine note, bonk, thud and fanfare is live. A setup screen
 assigns the four slots (WASD, arrows, gamepads hot-plugged by pressing a button, bots fill whatever nobody claims), the grid
 counts `3…2…1…GO` before the heat starts, and the pause menu and results table bracket every race. Lap goal and desk mode are
 per-heat options, a **pace slider** runs the heat at anything down to a tenth of the 2.00 m/s car, and **SAFE DESK** rescues edge
@@ -71,16 +72,18 @@ src/sim/elimination.ts      leadership with hysteresis, standings order, metre a
 src/sim/visibility.ts       in-frame test, out-of-view timer, elimination at the grace limit (§5.4)
 src/sim/driverAssist.ts     centreline driver used by the auto demo and the M6 bots, plus bot frame-keeping (§9)
 src/sim/bots.ts             the M6 bot driver (§9): persona line/pace, gap respect, avoidance, ram brake, aggression, shove guard, anti-edge rule, stuck recovery
+src/sim/events.ts           the per-step event record: hits, jumps, landings, rescues, laps, finishes, outs (§11)
 src/sim/state.ts            sim state, one fixed step, lap helpers
 src/sim/rng.ts              seeded rng
 src/render/                 renderer + frame contract, camera rig, desk, circuit tape + gate tape, kerb chevrons, car + position chips, props, desk fx, off-frame arrows, textures, scene
 src/input/keyboard.ts       keyboard halves A (WASD) / B (arrows) / C (IJKL) with input smoothing
 src/input/gamepads.ts       Gamepad API polling, standard mapping + digital fallbacks, press-a-button claiming, hot-plug and pad-lost reporting (§3.2)
 src/input/slots.ts          the heat's line-up: four slot definitions, pad claims, bot swap on a dropped pad (§3.1)
-src/ui/setup.ts             setup screen: slot cards, pad claiming, lap goal, pace slider, desk mode chips, RACE (§12)
+src/audio/audio.ts          the M7 audio pass (§11): WebAudio engines per car, slide noise, synthesised cues, master volume + mute
+src/ui/setup.ts             setup screen: slot cards, pad claiming, lap goal, pace slider, desk mode chips, sound/volume, RACE (§12)
 src/ui/countdown.ts         the grid countdown 3…2…1…GO as wall-clock state (§2)
 src/ui/hud.ts               DOM standings, telemetry, MISSED GATE / WRONG WAY, countdown numerals, pause menu, results panel
-tests/                      car + track + props + visibility + racing + kerbs + collision + fall + assist + camera + countdown + safeDesk + bots + gamepad + slots unit tests
+tests/                      car + track + props + visibility + racing + kerbs + collision + fall + assist + camera + countdown + safeDesk + bots + gamepad + slots + simEvents unit tests
 tools/track-report.ts       circuit geometry report used while tuning the loop
 tools/circuit-lab.ts        measures a candidate circuit before it is committed to `track.ts`
 tools/layout-check.ts       does the stationery fit the road: off-desk props, props in the lane, props in a gate line
@@ -105,7 +108,8 @@ to pass through.
   box (§7.4–§7.5). Rollers, seesaws, squash-soft props and knock-down pencils (§8.7) are not implemented yet; `soft`
   props already absorb rather than bounce.
 - **The two shortcuts are lines, not separate roads** — see the shortcut note under *Circuit* below.
-- **No title screen and no audio yet** — engine notes, bonks and the rescue bonk (§12) land with the M7 feel pass.
+- **No title screen yet.** The M7 audio pass (§11, §12) and the §10 render polish (sparks, ghost trail, arrow timer ring,
+  livery decals) have landed. Still to come in M7: the full tuning pass, the 4-player stress test and the perf pass (§15).
 
 *Removed in M6:* the hardcoded race structure (the setup screen picks the line-up, 1 / 4 / 8 laps and the desk mode;
 the countdown, pause menu and results table bracket every heat), the "bots are pace-followers, not racers" placeholder
@@ -335,6 +339,25 @@ second road; that is a map change, so it is an open question (§19.2) rather tha
 - M5 verification is headless — 123 unit tests plus the two lab reports above. In the browser, run
   `http://localhost:5180/?autodemo=1`: the demo bots now keep themselves on frame, and a manual car can be driven off
   an edge, shoved, or down to an assist to see each path live.
+
+### M7 (in progress) — audio pass (verified in Chromium, event record unit-tested)
+
+- **The §11 cue set is live**: four panned engine voices whose pitch follows speed, a slide-noise loop reading the pack's
+  worst `sliding`, thuds scaled by closing speed (with the low punch that says *shove*), stationery voiced per kind, the jump
+  chirp and touchdown thud, the SAFE DESK rescue bonk, the fall whoosh-and-clatter, the deflating out tone, countdown beeps
+  + `GO`, the rising two-tone out-of-view warning repeating faster as the clock drains, the lap chime and the finish fanfare.
+- **The §10 feedback polish is in too**: impact *sparks* thrown off every hit (additive camera-facing sprites from a fixed
+  pool, sized by the car's speed, on top of the existing puff), the fading `out` **ghost trail** — livery-tinted car silhouettes
+  laid along the eliminated car's last metres, thinnest where it lost the race, the **draining timer ring** around the off-frame
+  arrow (a full circle is a clean clock; it unwinds clockwise with the §5.4 grace), and the four **livery decals** (§10): P1
+  stripe, P2 dots, P3 chequer, P4 carries its slot number, on a flat quad over each car's top and greyed out with the car.
+- **The sim's per-step event record** (`src/sim/events.ts`, `state.events`) carries those facts out of `stepSim` without the sim
+  knowing audio exists; `tests/simEvents.test.ts` (6 tests) guards the shove's speed + flag, the launch/landing pair,
+  `eliminated · fell` on lethal vs `rescue` on SAFE, a bot heat's credited laps and finishing order, and determinism of the record.
+  177 unit tests pass; `tools/heat-report.ts` is unchanged (36.9 s, 8 jumps, 1 car hit).
+- Chromium: `__desk.audio()` reads the context closed until the first gesture, open after it (autoplay policy — the engine
+  wakes on the first click or keypress); the setup screen's sound chip toggles the master mute live and disables the volume
+  slider while muted; no console errors in manual or auto-demo runs.
 
 ### M6 — game modes (measured headlessly with `tools/modes-report.ts`, flow verified in Chromium)
 

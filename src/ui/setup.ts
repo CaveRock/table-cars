@@ -15,6 +15,8 @@ export interface SetupState {
   laps: number;
   safeDesk: boolean;
   sound: boolean;
+  /** master volume 0..1 (§12) — the sound chip mutes, this slider sets the loudness under the mute */
+  volume: number;
   /**
    * The pace dial (§12): a fraction of `car.topSpeed`, `car.paceMin … 1`. The slider tops out at 1 — the §14 car — and
    * opens at `car.paceDefault` (50 %): the same handling at a lower ceiling, one drag from full speed.
@@ -65,6 +67,7 @@ export function defaultSetupState(): SetupState {
     laps: CFG.race.laps,
     safeDesk: CFG.desk.edgeMode === 'safe',
     sound: true,
+    volume: CFG.audio.masterVolume,
     speedScale: CFG.car.paceDefault, // the setup screen opens at half the §14 car — the friendliest playable default
   };
 }
@@ -176,7 +179,10 @@ export class SetupScreen {
           &nbsp; desk edges
           <button class="chip ${this.state.safeDesk ? '' : 'on'}" data-edge="lethal">LETHAL</button>
           <button class="chip ${this.state.safeDesk ? 'on' : ''}" data-edge="safe">SAFE DESK</button>
-          &nbsp; sound <button class="chip ${this.state.sound ? 'on' : ''}" data-sound="1">${this.state.sound ? 'ON' : 'OFF'} <span class="dim">(audio: M7)</span></button>
+          &nbsp; sound <button class="chip ${this.state.sound ? 'on' : ''}" data-sound="1">${this.state.sound ? 'ON' : 'OFF'}</button>
+          &nbsp; volume
+          <input type="range" id="setup-volume" min="0" max="100" step="5" value="${Math.round(this.state.volume * 100)}"
+                 aria-label="master volume" ${this.state.sound ? '' : 'disabled'} />
         </div>
         <div class="setup-line setup-pace">pace
           <input type="range" id="setup-pace" min="${PACE_MIN_PERCENT}" max="100" step="${PACE_STEP_PERCENT}"
@@ -216,7 +222,16 @@ export class SetupScreen {
     $('button[data-sound]')?.addEventListener('click', () => {
       this.state.sound = !this.state.sound;
       this.render();
+      this.handlers.onOptions?.(this.state); // the mute is live, not deferred to the heat start (§12)
     });
+    const volume = this.root.querySelector<HTMLInputElement>('input#setup-volume');
+    if (volume) {
+      volume.oninput = () => {
+        this.state.volume = Number(volume.value) / 100;
+        this.handlers.onOptions?.(this.state);
+      };
+      volume.onclick = (event) => event.stopPropagation();
+    }
     const pace = this.root.querySelector<HTMLInputElement>('input#setup-pace');
     if (pace) {
       // the read-out updates as the slider moves, so the m/s ceiling is visible before the heat starts

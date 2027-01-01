@@ -7,7 +7,7 @@ table covered in stationery. The view is a fixed angled 3/4 (isometric-ish) came
 centres on the current leader at a fixed zoom** — the leader is always safe, and anyone who drops too
 far behind falls off the edge of the screen and is out of the race. Falling off the table is also out.
 
-**Implementation status**: M0–M5 complete — desk diorama, fixed 3/4 camera and frame contract, two keyboard players, a
+**Implementation status**: M0–M6 complete, M7 (feel pass) begun with the audio system (§11) — desk diorama, fixed 3/4 camera and frame contract, two keyboard players, a
 measured circuit with lap progress, leader-follow camera with hysteresis, standings with metre gaps, the stationery
 line-up with surfaces and jumps (M4), and since M5 real combat: car↔car shoving with the shove bonus, teetering and
 falling off the table, out-of-view elimination with the field freeze, the catch-up assist, and eliminated cars scored in
@@ -761,8 +761,12 @@ line-up built from primitives with ink outlines, drag wear and blob shadows (§7
 a ramp, a ruler with etched marks, and ink that reads as a puddle rather than as a boulder. The feedback layer is in
 too: scrub marks laid along a slide, landing and impact puffs, an out-of-view vignette on the frame edges, and a
 pulsing arrow pinned to the frame edge pointing at each car that is off frame.
-**Not built yet**: impact *sparks* (a hit currently reads as a puff), the fading "out" ghost trail, the timer ring on
-the off-frame arrow, and the per-car livery decals — all M5+ once there is something worth signalling.
+**Built in M7**: the impact *sparks* (additive camera-facing sprites thrown off every hit, sized by the car's speed, over
+the puff), the fading "out" **ghost trail** (livery-tinted silhouettes laid along the eliminated car's last metres of its
+line — sampled while it was racing, faded out in 1.6 s), the **shrinking timer ring** around the off-frame arrow (a full
+circle is a clean §5.4 clock, unwinding clockwise from the top as it drains, rebuilt only when the arc moves ≥ 15°), and the
+four per-car **livery decals** (P1 stripe, P2 dots, P3 chequer, P4 the slot number) on a flat quad over each car's top, greyed
+out with the car when it goes out (§6.1). The only §10 item left open is the title screen.
 
 **Kerbs are guarded like geometry, not like decoration** (`src/render/kerbMesh.ts`, `tests/kerbs.test.ts`,
 `tools/kerb-report.ts`). A chevron is only drawn where it tells the truth about the driveable desk: outside the arc it
@@ -786,6 +790,19 @@ Small WebAudio-only set, synthesised (no asset pipeline):
 | Slide | filtered noise loop, gain follows slide magnitude |
 
 Volume master + mute in the setup screen. No music in v1.
+
+**Implemented in M7** (`src/audio/audio.ts`, tunables `audio.*`): all synthesised from oscillators plus one shared noise
+buffer — no asset pipeline. The engine layer is four continuous voices (sawtooth + sine sub, lowpass, one stereo pan position
+per slot), pitch and loudness following `car.speed`; the slide cue is one band-passed noise loop whose gain reads the worst
+live car's `sliding`. The event cues ride the sim's per-step event record (`src/sim/events.ts`): hits are thuds scaled by the
+closing speed with a low punch when the shove bonus fired, stationery is voiced per kind (wall / dull soft absorb / rail tick /
+eraser spring), a jump is a rising chirp and a touchdown thud scaled by the landing's vertical speed, the rescue is the
+§12 bonk, a fall is the descending whoosh plus a three-click clatter, and an out-of-view or time-cap out is the deflating
+tone. The wall-clock cues are driven by the app state machine: three countdown beeps and a brighter `GO`, the two-tone
+warning repeating every `audio.warnIntervalFrom → warnIntervalTo` seconds as the worst live car's clock drains, and the
+finish fanfare when the results table stands. The `AudioContext` opens on the first click or keypress (autoplay policy);
+until then every cue is a silent no-op. The setup screen's sound chip is a live master mute and its volume slider drives
+the master gain; the engine layer idles to zero while paused, on the setup and results screens, and once a heat is decided.
 
 ## 12. UI and HUD
 

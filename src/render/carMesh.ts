@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { CFG } from '../config';
-import { makeBlobShadowTexture, makePositionChipTexture, makeSlipstreamTexture } from './textures';
+import { makeBlobShadowTexture, makeLiveryTexture, makePositionChipTexture, makeSlipstreamTexture } from './textures';
 import type { CarState } from '../sim/types';
 
 export interface CarVisual {
@@ -14,10 +14,13 @@ export interface CarVisual {
   marker: THREE.Sprite;
   /** the catch-up assist slipstream behind the car (§5.5), part of the rotating group */
   streak: THREE.Mesh;
+  /** the livery decal laid over the car's top face (§10): stripe / dots / chequer / number by slot */
+  decal: THREE.Mesh;
   /** kept so `updateCarVisual` can grey a car out when it goes out of the race (§6.1) */
   bodyMat: THREE.MeshLambertMaterial;
   darkMat: THREE.MeshLambertMaterial;
   wheelMat: THREE.MeshLambertMaterial;
+  decalMat: THREE.MeshBasicMaterial;
   liveryColour: number;
 }
 
@@ -40,8 +43,8 @@ function chipTexture(colour: number, position: number): THREE.CanvasTexture {
   return texture;
 }
 
-/** Boxy toy car built from primitives: body, cabin, four wheels (§10). */
-export function createCarVisual(colour: number): CarVisual {
+/** Boxy toy car built from primitives: body, cabin, four wheels (§10). The variant is the slot: it picks the decal. */
+export function createCarVisual(colour: number, variant: number): CarVisual {
   const group = new THREE.Group();
 
   // transparent from the start: §6.1 fades an eliminated car to 35 % opacity without a material swap
@@ -107,6 +110,22 @@ export function createCarVisual(colour: number): CarVisual {
   );
   shadow.rotation.x = -Math.PI / 2;
 
+  // §10 livery decal (§10, M7): a white pattern on a flat quad over the car's top, so four cars are told apart by
+  // shape as much as by colour — stripe for P1, dots for P2, chequer for P3, the slot number for P4. It rides above
+  // the cabin so it stays readable at toy scale from the fixed 3/4 view.
+  const decalGeo = new THREE.PlaneGeometry(0.05, 0.095);
+  decalGeo.rotateX(-Math.PI / 2);
+  const decalMat = new THREE.MeshBasicMaterial({
+    map: makeLiveryTexture(variant),
+    transparent: true,
+    opacity: 0.9,
+    depthWrite: false,
+  });
+  const decal = new THREE.Mesh(decalGeo, decalMat);
+  decal.position.y = C.wheelRadius + C.bodyHeight + 0.014 + 0.0012;
+  decal.renderOrder = 3;
+  group.add(decal);
+
   // depthTest off so the chip survives being behind a book stack (§10)
   const marker = new THREE.Sprite(
     new THREE.SpriteMaterial({ map: chipTexture(colour, 1), transparent: true, depthTest: false }),
@@ -114,7 +133,7 @@ export function createCarVisual(colour: number): CarVisual {
   marker.scale.set(MARKER_SIZE, MARKER_SIZE, 1);
   marker.renderOrder = 20;
 
-  return { group, frontAxle, shadow, marker, streak, bodyMat, darkMat, wheelMat, liveryColour: colour };
+  return { group, frontAxle, shadow, marker, streak, decal, bodyMat, darkMat, wheelMat, decalMat, liveryColour: colour };
 }
 
 export function updateCarVisual(visual: CarVisual, car: CarState, colour: number, position: number): void {
@@ -129,6 +148,7 @@ export function updateCarVisual(visual: CarVisual, car: CarState, colour: number
 
   // §6.1: an eliminated car is greyed and faded to 35 % — it keeps watching, but it reads as gone
   const gone = car.state === 'out';
+  visual.decalMat.opacity = gone ? OUT_OPACITY : 0.9; // the decal goes out with the car (§6.1)
   if (gone) {
     visual.bodyMat.color.setHex(OUT_COLOUR);
     visual.darkMat.color.setHex(OUT_COLOUR);

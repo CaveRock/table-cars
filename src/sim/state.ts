@@ -4,6 +4,7 @@ import { createCar, stepCar } from './car';
 import { resolveCarContacts } from './collision';
 import { resolveDeskEdges, rescueOffDeskAirborne, type DeskEdgeMode } from './desk';
 import { updateLeadership, leaderOf } from './elimination';
+import type { SimEvent } from './events';
 import { integrateFall, resolveFalling } from './fall';
 import {
   DESK_PROPS,
@@ -70,6 +71,12 @@ export interface SimState {
   winnerId: number;
   /** true once the heat is decided: everyone finished/out, or the time cap was reached (§6.2) */
   raceOver: boolean;
+  /**
+   * What this step just did, for the presentation layers (§11): hits, jumps, landings, rescues, laps, finishes and
+   * eliminations. Cleared at the start of every `stepSim`, filled as the step resolves; anything that does not want
+   * it (labs, most tests) simply ignores it.
+   */
+  events: SimEvent[];
 }
 
 /** Where the grid may park cars: the desk, less enough clearance that a whole car fits (§7.3). */
@@ -136,6 +143,7 @@ export function createSim(
     finishedCount: 0,
     winnerId: -1,
     raceOver: false,
+    events: [],
   };
 }
 
@@ -169,6 +177,11 @@ function eliminateCar(state: SimState, car: CarState, reason: 'fell' | 'offscree
 export function stepSim(state: SimState, intents: Map<number, Intent>, dt: number, cameraFrame: CameraFrame): void {
   if (state.raceOver) return;
   state.time += dt;
+  state.events.length = 0;
+
+  // the step's outcome diff (laps, finishes, eliminations) compares against this snapshot at the end (§11)
+  const was = new Map<number, { state: CarState['state']; laps: number }>();
+  for (const car of state.cars) was.set(car.id, { state: car.state, laps: car.laps });
 
   // 0. assist strengths for this step (§5.5), from last step's gaps and out-of-view clocks
   updateAssist(state, dt);
@@ -207,8 +220,12 @@ export function stepSim(state: SimState, intents: Map<number, Intent>, dt: numbe
       car.vy = launch.vy;
       car.grounded = false;
       state.airJumps++;
+      state.events.push({ type: 'launch', car: car.id, vy: launch.vy });
     }
+    const wasAirborne = !car.grounded;
+    const touchdownVy = car.vy; // the pre-landing vertical speed, before `resolveVertical` kills or bounces it
     resolveVertical(car, state.props, dt, state.time);
+    if (wasAirborne && car.grounded) state.events.push({ type: 'landing', car: car.id, vy: touchdownVy });
   }
 
   // 3. stationery contacts, resolved before car↔car so a bounce off a book stack can start a shove
@@ -218,6 +235,7 @@ export function stepSim(state: SimState, intents: Map<number, Intent>, dt: numbe
     if (propContact.hit) {
       state.propHits++;
       hardContact.set(car.id, true);
+      state.events.push({ type: 'propHit', car: car.id, propId: propContact.propId ?? '', kind: propContact.kind ?? 'solid', speed: car.speed });
     }
   }
 
@@ -227,6 +245,7 @@ export function stepSim(state: SimState, intents: Map<number, Intent>, dt: numbe
     state.carHits++;
     hardContact.set(contact.a, true);
     hardContact.set(contact.b, true);
+    state.events.push({ type: 'carHit', car: contact.a, other: contact.b, speed: contact.closingSpeed, shoved: contact.shoved });
   }
 
   // 5. desk edges: lethal mode runs the support test (§8.6); 'walls' containment is the test harness;
@@ -244,8 +263,14 @@ export function stepSim(state: SimState, intents: Map<number, Intent>, dt: numbe
     } else {
       const contact = resolveDeskEdges(car, state.time, state.edgeMode);
       if (contact.hit) state.contacts++;
-      if (contact.rescued) state.rescues++;
-      if (state.edgeMode === 'safe' && rescueOffDeskAirborne(car, state.time)) state.rescues++;
+      if (contact.rescued) {
+        state.rescues++;
+        state.events.push({ type: 'rescue', car: car.id });
+      }
+      if (state.edgeMode === 'safe' && rescueOffDeskAirborne(car, state.time)) {
+        state.rescues++;
+        state.events.push({ type: 'rescue', car: car.id });
+      }
     }
 
     const at = before.get(car.id);
@@ -268,6 +293,21 @@ export function stepSim(state: SimState, intents: Map<number, Intent>, dt: numbe
   }
 
   updateRaceState(state);
+
+  // the race-state outcomes the counters don't carry: which laps were credited, who finished, who went out (§11)
+  for (const car of state.cars) {
+    const wasCar = was.get(car.id);
+    if (!wasCar) continue;
+    if (car.laps > wasCar.laps) {
+      state.events.push({ type: 'lap', car: car.id, lap: car.laps, lapTime: car.lastLap, best: car.lastLap <= car.bestLap + 1e-9 });
+    }
+    if (wasCar.state === 'live' && car.state === 'finished') {
+      state.events.push({ type: 'finished', car: car.id, position: car.finishPosition ?? 1, walkover: car.walkover ?? false });
+    }
+    if (wasCar.state === 'live' && car.state === 'out') {
+      state.events.push({ type: 'eliminated', car: car.id, reason: car.outReason ?? 'offscreen' });
+    }
+  }
 }
 
 /** Monotonic arc-length progress: lap wraps and reversing are handled by wrapping the delta (§7.1). */

@@ -302,6 +302,26 @@ export const CFG = {
     frameMargin: 0.02,
   },
 
+  /**
+   * Audio (§11, live since M7): a small WebAudio set, all synthesised — no asset pipeline. Everything `src/audio/audio.ts`
+   * reads lives here. The master volume and mute are the setup screen's (§12); the AudioContext itself can only open on a
+   * user gesture, so the engine wakes on the first click or keypress.
+   */
+  audio: {
+    /** master gain the setup screen's volume slider drives (§12) */
+    masterVolume: 0.7,
+    /** engine oscillator pitch: Hz at a standstill … Hz added at `car.topSpeed` (§11) */
+    engineIdleHz: 55,
+    engineHzAtTopSpeed: 190,
+    /** engine loudness at full speed, as a fraction of the master (§11) */
+    engineGain: 0.055,
+    /** slide noise loudness at a full slide (§8.3), as a fraction of the master (§11) */
+    slideGain: 0.12,
+    /** out-of-view warning cadence (§5.4): seconds between beeps at the warn threshold … at a full drain */
+    warnIntervalFrom: 0.55,
+    warnIntervalTo: 0.16,
+  },
+
   players: {
     /** P1 red, P2 blue, P3 green, P4 yellow (§3.1) */
     colours: [0xe0413a, 0x2f7fd6, 0x2fa85f, 0xe8c33b],

@@ -2,6 +2,28 @@
 
 Changes to `src/config.ts` values, with the reason (GAME_SPEC §16). Newest milestone section first.
 
+## M7 audio pass: the cue set and its levels (`audio.*`, `src/audio/audio.ts`)
+
+**New `audio` block** (§14). The §11 audio set lands: a WebAudio-only cue list — per-car engine oscillator pair (pitch
+follows speed, panned slightly L→R by slot, all four sitting low in the mix), a band-passed noise loop whose gain reads how
+hard the pack is sliding, and synthesised cues for collisions (thud scaled by closing speed, with a low punch on a shove),
+stationery hits voiced per kind (wall thud, dull paper absorb, rail tick, eraser spring), the jump launch/landing pair, the
+SAFE DESK rescue bonk, the fall whoosh-and-clatter, the deflating elimination tone, the rising two-tone out-of-view warning,
+countdown beeps + GO, lap chime and finish fanfare. Levels are tuning knobs, so they live in `config.ts`:
+`audio.masterVolume` 0.7 (what the setup screen's volume slider drives), `engineIdleHz` 55 / `engineHzAtTopSpeed` 190 (the
+pitch range a car walks through from standstill to flat out), `engineGain` 0.055 and `slideGain` 0.12 (fractions of master —
+four engines plus slide noise must never mask the impact cues), and `warnIntervalFrom/To` 0.55/0.16 s (the §5.4 warning
+beep cadence from the warn threshold to a full drain).
+
+The sim side of the split is `state.events` (`src/sim/events.ts`): one step's worth of hits, jumps, landings, rescues,
+laps, finishes and eliminations, cleared and refilled by `stepSim`. The audio layer is the only consumer that *needs* it —
+diffing car state per frame in `main.ts` would re-derive the same facts worse — but it is a general record: labs and tests
+ignore it, and `tests/simEvents.test.ts` guards the record itself (a shove carries its closing speed and shove flag, a jump
+pairs its launch with its landing, lethal edges end in an `eliminated · fell` where SAFE edges end in a `rescue`, a bot heat
+records its credited laps and finishing order, and the sequence is deterministic for identical inputs).
+The 168 → 177 test pass confirms the plumbing changes nothing about the race itself: `tools/heat-report.ts` still reads
+36.9 s / 8 jumps / 1 car hit.
+
 ## The pace dial now opens at 50 % (`car.paceDefault`, `src/ui/setup.ts`)
 
 **New `car.paceDefault: 0.5`** (§12/§14). After the slow-pace playtests it was clear 50 % is where the game should *start*:

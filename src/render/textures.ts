@@ -412,6 +412,123 @@ export function makeInkTexture(): THREE.CanvasTexture {
 }
 
 /**
+ * An impact spark (§10 feedback, M7): a hot dot with a short streak, bright white-yellow so the sprite material can
+ * tint it and an additive pass can make it glow over the desk. Reads as *something just hit* rather than as a puff of dust.
+ */
+export function makeSparkTexture(): THREE.CanvasTexture {
+  const size = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('canvas 2d context unavailable');
+
+  const g = ctx.createRadialGradient(size / 2, size / 2, 1, size / 2, size / 2, size / 2);
+  for (let i = 0; i <= 8; i++) {
+    const t = i / 8;
+    g.addColorStop(t, `rgba(255,255,255,${(Math.pow(1 - t, 2.2)).toFixed(3)})`);
+  }
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, size, size);
+
+  // the streak: a thin bright line through the core, so a spark reads as thrown debris, not as a glow
+  ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(size * 0.18, size * 0.5);
+  ctx.lineTo(size * 0.82, size * 0.5);
+  ctx.stroke();
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+/**
+ * The "out" ghost (§10 feedback, M7): a soft car-silhouette blob, painted white so the material can tint it to the
+ * car's livery. The fading trail an eliminated car leaves is built from these laid along its last metres.
+ */
+export function makeGhostTexture(): THREE.CanvasTexture {
+  const w = 96;
+  const h = 152; // the car aspect: 0.11 × 0.07 with a little room
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('canvas 2d context unavailable');
+
+  // a rounded car footprint with a feathered edge — silhouette only, no wheels, so it reads as a memory of the car
+  const car = ctx.createLinearGradient(0, 0, 0, h);
+  car.addColorStop(0, 'rgba(255,255,255,0.55)');
+  car.addColorStop(1, 'rgba(255,255,255,0.55)');
+  ctx.fillStyle = car;
+  ctx.beginPath();
+  ctx.roundRect(w * 0.22, h * 0.12, w * 0.56, h * 0.76, w * 0.2);
+  ctx.fill();
+
+  // feather the silhouette outward so the ghost has no hard outline
+  const feather = ctx.createRadialGradient(w / 2, h / 2, w * 0.3, w / 2, h / 2, w * 0.95);
+  feather.addColorStop(0, 'rgba(0,0,0,0)');
+  feather.addColorStop(1, 'rgba(0,0,0,1)');
+  ctx.globalCompositeOperation = 'destination-out';
+  ctx.fillStyle = feather;
+  ctx.fillRect(0, 0, w, h);
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+/**
+ * Per-car livery decals (§10, M7): four patterns — stripe, dots, chequer, number — painted white on nothing so the
+ * decal plane can sit over any livery. The variant is the car's slot, so P1 stripes, P2 dots, P3 chequer, P4 carries its number.
+ * The plane's length axis is u, the width axis v (see `carMesh.ts`).
+ */
+export function makeLiveryTexture(variant: number): THREE.CanvasTexture {
+  const w = 128; // along the car
+  const h = 96; // across the car
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('canvas 2d context unavailable');
+  ctx.fillStyle = '#ffffff';
+
+  if (variant === 0) {
+    // a racing stripe down the full length, broken by nothing
+    ctx.fillRect(w * 0.06, h * 0.4, w * 0.88, h * 0.2);
+  } else if (variant === 1) {
+    // three dots in a row along the centreline
+    for (const u of [0.25, 0.5, 0.75]) {
+      ctx.beginPath();
+      ctx.arc(w * u, h / 2, h * 0.13, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (variant === 2) {
+    // a chequer band
+    const cell = h * 0.2;
+    for (let i = 0; i < 4; i++) {
+      for (let j = 0; j < 2; j++) {
+        if ((i + j) % 2 !== 0) continue;
+        ctx.fillRect(w * 0.2 + i * cell, h * 0.3 + j * cell, cell, cell);
+      }
+    }
+  } else {
+    // the number livery: the slot digit, big
+    ctx.font = `700 ${h * 0.7}px "Segoe UI", system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(String(variant + 1), w / 2, h / 2 + 2);
+  }
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  // the plane mounts with its v axis along the car's length, so the pattern rotates into line with it
+  texture.rotation = Math.PI / 2;
+  return texture;
+}
+
+/**
  * The catch-up assist slipstream (§5.5): a faint streak drawn behind an assisted car so the boost is visible
  * in the world, not just on the HUD. Painted in white with an alpha falloff (broad and solid at the car's
  * tail, thinning away behind it) so the material can tint it to the car's livery — a black RGB map would
