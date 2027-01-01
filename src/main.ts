@@ -1,19 +1,29 @@
 import { CFG } from './config';
-import { createInputBus, M2_SLOTS } from './input/slots';
+import { GamepadManager } from './input/gamepads';
+import { createInputBus, type InputBus, type SlotDefinition } from './input/slots';
 import { applyCamera, CameraRig, packOf } from './render/cameraRig';
 import { createCarVisual, updateCarVisual, type CarVisual } from './render/carMesh';
 import { createDeskFx } from './render/fx';
 import { createFrameMarkers } from './render/frameMarkers';
 import { createStage } from './render/renderer';
 import { createWorld } from './render/scene';
-import { frameKeepScale, followTrackIntent } from './sim/driverAssist';
+import { botIntent, createBotProfiles, type BotProfile } from './sim/bots';
+import type { DeskEdgeMode } from './sim/desk';
 import { bestByProgress, gapToLeader, leaderOf, standingsOf, timeGapToLeader } from './sim/elimination';
-import { createSim, lapFraction, lapOf, stepSim, type SimState } from './sim/state';
-import type { CarState } from './sim/types';
-import { Hud, type RaceResultRow, type StandingRow, ordinal } from './ui/hud';
+import { mulberry32 } from './sim/rng';
+import { createSim, lapFraction, lapOf, stepSim, type RaceOptions, type SimState } from './sim/state';
+import type { CarState, Intent } from './sim/types';
+import { Countdown } from './ui/countdown';
+import { Hud, ordinal, type RaceResultRow, type StandingRow } from './ui/hud';
+import { claimPads, defaultSetupState, SetupScreen, type SetupState } from './ui/setup';
 
 const GAME_TITLE = 'Desk Machines';
-const MILESTONE = 'M5 — shoving · falls · out-of-view · assist';
+const MILESTONE = 'M6 — setup · countdown · gamepads · bots · safe desk';
+
+/** §3.1: four slots, always. The setup screen decides what drives each one. */
+const CAR_COUNT = 4;
+
+type Phase = 'setup' | 'countdown' | 'racing' | 'results';
 
 const canvas = document.getElementById('stage');
 if (!(canvas instanceof HTMLCanvasElement)) throw new Error('#stage canvas not found');
@@ -21,23 +31,37 @@ if (!(canvas instanceof HTMLCanvasElement)) throw new Error('#stage canvas not f
 const stage = createStage(canvas);
 const rig = new CameraRig();
 const hud = new Hud();
+const setupEl = document.getElementById('setup');
+if (!setupEl) throw new Error('#setup overlay not found');
 
-/** `?autodemo=1` drives both cars from the centreline so the race can be watched without hands on keys. */
+/** `?autodemo=1` fills every slot with a bot so the race can be watched and screenshotted without hands on keys. */
 const AUTO_DEMO = new URLSearchParams(window.location.search).has('autodemo');
 /** Pace spread for the auto demo: enough to show gaps and the off-frame bar, not enough to run away by lap 1. */
 const DEMO_SPEED_SCALE = [1.0, 0.96, 0.98, 0.94];
 
-const bus = createInputBus(M2_SLOTS);
-const CAR_COUNT = M2_SLOTS.length;
+/** One pad manager for the page; a heat re-binds it from the setup screen's claims. */
+const pads = new GamepadManager();
 
-/**
- * The circuit geometry is static, so the desk diorama and the taped lane are built once from the first sim;
- * restarting the race re-creates the same track and the drawn tape stays correct.
- *
- * `car.human` is the assist eligibility flag (§5.5): the two keyboard slots are humans; the auto demo's cars
- * are bot-driven, so they get the driver layer's frame-keeping instead of the assist (§9).
- */
-let sim: SimState = newSim();
+let setupState: SetupState = defaultSetupState();
+const setup = new SetupScreen(setupEl, setupState, {
+  onStart: (state) => startRace(state),
+  connectedPads: () => pads.connectedPads(),
+  onOptions: (state) =>
+    hud.setMode({ laps: state.laps, edgeMode: state.safeDesk ? 'safe' : 'lethal' }, stage.frame),
+});
+
+let bus: InputBus | null = null;
+
+let phase: Phase = 'setup';
+let paused = false;
+let showTelemetry = true;
+let raceAnnounced = false;
+let heatOptions: RaceOptions = {};
+let botDrivers = new Map<number, BotProfile>();
+
+/** The circuit geometry is static, so the desk diorama is built once from the first sim;
+ *  restarting a heat re-creates the same track and the drawn tape stays correct (§7.2). */
+let sim: SimState = newSim(defaultSetupState().safeDesk ? 'safe' : 'lethal');
 const world = createWorld(sim.track, sim.props);
 const fx = createDeskFx();
 const markers = createFrameMarkers();
@@ -47,10 +71,6 @@ const visuals: CarVisual[] = sim.cars.map((car) => {
   world.scene.add(visual.group, visual.shadow, visual.marker);
   return visual;
 });
-
-let paused = false;
-let showTelemetry = true;
-let raceAnnounced = false;
 
 function cssColour(value: number): string {
   return `#${value.toString(16).padStart(6, '0')}`;
@@ -62,21 +82,94 @@ function headingDegrees(heading: number): number {
   return ((deg + 180) % 360 + 360) % 360 - 180;
 }
 
-function newSim(): SimState {
-  const next = createSim(CAR_COUNT, 1337);
-  for (const car of next.cars) car.human = !AUTO_DEMO;
-  return next;
+function newSim(edgeMode: DeskEdgeMode, options: RaceOptions = {}): SimState {
+  return createSim(CAR_COUNT, 1337, undefined, { edgeMode, ...options });
 }
 
-function resetRace(): void {
-  sim = newSim();
-  rig.resetToPack(sim.cars);
-  fx.reset();
+/**
+ * Start a heat from a setup screen state (§2): build the input bus for the chosen line-up, re-create the sim with
+ * the chosen laps and desk mode, put a bot driver behind every bot slot, and run the grid countdown.
+ * `car.human` (§5.5) follows the line-up: keyboard and pad slots are humans, bot slots are not.
+ */
+function startRace(state: SetupState, options: RaceOptions = {}, skipCountdown = false): void {
+  bus?.dispose();
+  pads.dispose(); // a heat starts from the setup screen's claims, not from pads that joined an earlier heat
+  pads.openForClaims = true; // a slot still waiting for its pad can claim it until GO (§3.2)
+
+  const lineup: SlotDefinition[] = state.lineup.map((slot) => ({ ...slot }));
+  heatOptions = { laps: state.laps, edgeMode: state.safeDesk ? 'safe' : 'lethal', ...options };
+  sim = newSim(heatOptions.edgeMode ?? 'lethal', heatOptions);
+  bus = createInputBus(lineup, pads, {
+    bindings: state.padClaims,
+    onPadLost: (slot) => {
+      // §3.2: a pad dropped mid-race hands its car to a bot for the remainder of the heat
+      const profiles = createBotProfiles(4, mulberry32(sim.seed + slot));
+      const profile = profiles[slot]!;
+      profile.presses = false; // a replacement driver plays it safe
+      botDrivers.set(slot, profile);
+      sim.cars[slot]!.human = false;
+    },
+  });
+
+  const profiles = createBotProfiles(4, mulberry32(sim.seed));
+  botDrivers = new Map();
+  lineup.forEach((slot, index) => {
+    const isBot = AUTO_DEMO || slot.source === 'bot';
+    sim.cars[index]!.human = !isBot;
+    if (isBot) {
+      const profile = profiles[index]!;
+      if (AUTO_DEMO) profile.speedScale = CFG.bots.paceScale * (DEMO_SPEED_SCALE[index] ?? 0.9);
+      botDrivers.set(index, profile);
+    }
+  });
+
   raceAnnounced = false;
+  paused = false;
   hud.clearRaceOver();
+  hud.setCountdown(null);
+  fx.reset();
+  rig.resetToPack(sim.cars);
+  hud.setSlotLabels(bus.slots.map((slot) => slot.label));
+  hud.setMode(heatOptionsShown(), stage.frame);
+  hud.setHelp(
+    AUTO_DEMO
+      ? 'auto demo   R restart   Esc pause'
+      : 'P1  W A S D        P2  arrow keys\nH telemetry   R restart   Esc pause',
+  );
+
+  countdown.reset();
+  phase = skipCountdown ? 'racing' : 'countdown';
 }
 
-/** §6.2: what the results line says about a car that is no longer running. */
+function gotoSetup(): void {
+  bus?.dispose();
+  bus = null;
+  pads.dispose();
+  pads.openForClaims = false;
+  phase = 'setup'; // otherwise the setup screen keeps behaving like the results screen it replaced
+  sim = newSim(defaultSetupState().safeDesk ? 'safe' : 'lethal');
+  botDrivers = new Map();
+  paused = false;
+  raceAnnounced = true; // the results panel already stood; the setup screen replaces it
+  hud.clearRaceOver();
+  hud.setCountdown(null);
+  hud.setSlotLabels(setupState.lineup.map((slot) => slot.label));
+  hud.setMode(heatOptionsShown(), stage.frame);
+  hud.setHelp('setup — pick the players and press RACE (or Enter)');
+  rig.resetToPack(sim.cars);
+  setup.show();
+}
+
+function heatOptionsShown(): { laps: number; edgeMode: DeskEdgeMode } {
+  return {
+    laps: sim.lapTarget,
+    edgeMode: phase === 'setup' ? (setupState.safeDesk ? 'safe' : 'lethal') : sim.edgeMode,
+  };
+}
+
+const countdown = new Countdown();
+
+/** §6.2: what the results table says about a car that is no longer running. */
 function outNote(car: CarState): string {
   if (car.walkover) return 'walkover — last one running';
   if (car.outReason === 'dnf') return 'DNF (time cap)';
@@ -92,17 +185,15 @@ function raceResultRows(): RaceResultRow[] {
     const scoredAt = car.finishedAt ?? car.outAt ?? sim.time;
     return {
       position: index + 1,
-      label: bus.slots[car.id]?.label ?? `P${car.id + 1}`,
+      label: bus?.slots[car.id]?.label ?? `P${car.id + 1}`,
       colour: cssColour(CFG.players.colours[car.id] ?? 0xffffff),
       laps: car.laps,
       lapTarget: sim.lapTarget,
       time: scoredAt,
       // a car that was eliminated never finished, so it gets no time gap to the winner
       gap: car.state === 'finished' ? Math.max(0, scoredAt - winnerTime) : 0,
-      note:
-        car.state === 'finished'
-          ? `best lap ${car.bestLap > 0 ? `${car.bestLap.toFixed(1)}s` : '—'}`
-          : outNote(car),
+      bestLap: car.bestLap,
+      note: car.state === 'finished' ? (car.walkover ? 'walkover' : 'finished') : outNote(car),
     };
   });
 }
@@ -110,14 +201,21 @@ function raceResultRows(): RaceResultRow[] {
 function headlineForRaceOver(): string {
   const winner = sim.cars.find((car) => car.id === sim.winnerId);
   if (!winner) return 'NO WINNER';
-  const label = bus.slots[winner.id]?.label ?? `P${winner.id + 1}`;
+  const label = bus?.slots[winner.id]?.label ?? `P${winner.id + 1}`;
   return `${label} WINS`;
 }
 
 function setPaused(next: boolean, reason?: string): void {
+  if (phase !== 'racing' && !paused) return; // the pause menu belongs to the heat, not the screens (§13)
   paused = next;
   hud.setPaused(paused, reason);
 }
+
+hud.wirePauseActions({
+  resume: () => setPaused(false),
+  restart: () => startRace(setupState),
+  quitToSetup: () => gotoSetup(),
+});
 
 /** §5.1: resizing mid-race pauses the race, because the frame contract is what makes off-screen fair.
  * The first moments after boot are ignored so the browser's own layout events do not start the race paused. */
@@ -127,10 +225,10 @@ const bootAt = performance.now();
 function handleResize(): void {
   const previous = stage.frame;
   const frame = stage.resize(window.innerWidth, window.innerHeight);
-  hud.setMode(frame);
+  hud.setMode(heatOptionsShown(), frame);
   const frameChanged = Math.abs(frame.w - previous.w) > 0.01 || Math.abs(frame.h - previous.h) > 0.01;
   const underway = performance.now() - bootAt > BOOT_SETTLE_MS;
-  if (frameChanged && underway && !paused) setPaused(true, 'window resized');
+  if (frameChanged && underway && phase === 'racing' && !paused) setPaused(true, 'window resized');
 }
 
 window.addEventListener('resize', handleResize);
@@ -142,23 +240,21 @@ document.addEventListener('visibilitychange', () => {
 window.addEventListener('keydown', (event) => {
   if (event.code === 'Escape') {
     event.preventDefault();
-    setPaused(!paused);
+    if (phase === 'racing') setPaused(!paused);
   } else if (event.code === 'KeyH') {
     showTelemetry = !showTelemetry;
     hud.setTelemetry(showTelemetry);
   } else if (event.code === 'KeyR') {
-    resetRace();
+    if (phase === 'racing' || phase === 'results') startRace(setupState);
+  } else if (event.code === 'Enter' || event.code === 'NumpadEnter') {
+    if (phase === 'setup') startRace(setupState);
+    else if (phase === 'results') startRace(setupState);
   }
 });
 
 hud.setTitle(GAME_TITLE, MILESTONE);
-hud.setHelp(
-  AUTO_DEMO
-    ? 'auto demo   R restart   Esc pause'
-    : 'P1  W A S D        P2  arrow keys\nH telemetry   R restart   Esc pause',
-);
-hud.setMode(stage.resize(window.innerWidth, window.innerHeight));
-hud.setSlotLabels(bus.slots.map((slot) => slot.label));
+hud.setMode(heatOptionsShown(), stage.resize(window.innerWidth, window.innerHeight));
+hud.setSlotLabels(setupState.lineup.map((slot) => slot.label));
 rig.resetToPack(sim.cars);
 
 /**
@@ -170,6 +266,9 @@ declare global {
   interface Window {
     __desk?: {
       readonly sim: SimState;
+      readonly phase: Phase;
+      /** start a heat without touching the setup screen: keyboard line-up by default, all bots with `bots: true` */
+      start(options?: { bots?: boolean; safeDesk?: boolean; laps?: number }): void;
       park(x: number, z: number, headingDeg: number): void;
       /** where the frame is sitting right now, and where the cars' average centrepoint is */
       camera(): { targetX: number; targetZ: number; packX: number; packZ: number; w: number; h: number };
@@ -183,6 +282,22 @@ if (import.meta.env.DEV) {
   window.__desk = {
     get sim(): SimState {
       return sim;
+    },
+    get phase(): Phase {
+      return phase;
+    },
+    start(options: { bots?: boolean; safeDesk?: boolean; laps?: number } = {}): void {
+      const state = defaultSetupState();
+      if (options.bots) {
+        state.lineup = state.lineup.map((slot, index) => ({
+          ...slot,
+          source: 'bot' as const,
+          label: `P${index + 1} · bot`,
+        }));
+      }
+      state.safeDesk = options.safeDesk ?? false;
+      state.laps = options.laps ?? CFG.race.laps;
+      startRace(state, {}, true); // harness heats skip the countdown so a measurement starts at t = 0
     },
     /**
      * Screenshot aid: park every car on one spot and snap the camera there. Without the snap, a camera that is
@@ -226,13 +341,25 @@ if (import.meta.env.DEV) {
   };
 }
 
+setup.show();
+if (AUTO_DEMO) {
+  const state = defaultSetupState();
+  state.lineup = state.lineup.map((slot, index) => ({
+    ...slot,
+    source: 'bot' as const,
+    label: `P${index + 1} · bot`,
+  }));
+  startRace(state);
+}
+
 let last = performance.now();
 let accumulator = 0;
 let hudClock = 0;
 let lastSteps = 0;
+let setupLabelsShown = '';
 
 /**
- * Presentation cap (§8.1): everything above — the fixed-timestep sim, input smoothing, the camera follow and the
+ * Presentation cap (§8.1). Everything above — the fixed-timestep sim, input smoothing, the camera follow and the
  * out-of-view rule that reads it — ticks on every RAF frame. Only `renderer.render` is gated, on every
  * ⌈RAF rate ÷ `render.maxFps`⌉-th frame, so the presented frame rate is capped at 60 without the sim rate (and
  * with it the fairness of the elimination clock, §5.3) ever depending on the monitor's refresh.
@@ -266,30 +393,44 @@ function frame(now: number): void {
     h: stage.frame.h,
   };
 
-  // fixed-timestep simulation with a spiral guard (§8.1); a decided heat stops stepping until R restarts it (§6.2)
-  let steps = 0;
-  if (!paused && !sim.raceOver) {
+  if (phase === 'setup') {
+    // §3.1: on the setup screen, pressing any button on a pad claims the lowest open slot, live
+    if (claimPads(setupState, pads.connectedPads())) {
+      setup.refresh();
+      hud.setSlotLabels(setupState.lineup.map((slot) => slot.label));
+    }
+  } else if (phase === 'countdown') {
+    countdown.tick(raw);
+    hud.setCountdown(countdown.display);
+    // the waiting pad slots can still be claimed while the lights count (§3.2: claims close at GO);
+    // dt 0 reads the pad manager and its labels without smoothing any key
+    bus?.pollAll(0);
+    if (countdown.racing) {
+      phase = 'racing';
+      pads.openForClaims = false; // from GO, a new pad is inert until the next heat (§3.2)
+      hud.setCountdown(null);
+    }
+  } else if (!paused && !sim.raceOver) {
+    // fixed-timestep simulation with a spiral guard (§8.1); a decided heat stops stepping until the results screen restarts it (§6.2)
     accumulator += raw;
-    // the demo bots keep themselves on frame (§9) against the car the camera is actually following
+    // the bots keep themselves on frame (§9) against the car the camera is actually following
     const cameraLeader = leaderOf(sim);
+    let steps = 0;
     while (accumulator >= CFG.physics.dt && steps < CFG.physics.maxStepsPerFrame) {
-      const intents = AUTO_DEMO
-        ? new Map(
-            sim.cars.map((car, i) => [
-              car.id,
-              followTrackIntent(car, sim.track, {
-                speedScale: frameKeepScale(car, cameraLeader, DEMO_SPEED_SCALE[i] ?? 0.9),
-              }),
-            ]),
-          )
-        : bus.pollAll(CFG.physics.dt);
+      const intents = bus ? bus.pollAll(CFG.physics.dt) : new Map<number, Intent>();
+      for (const [id, profile] of botDrivers) {
+        const car = sim.cars[id];
+        if (car && car.state === 'live') {
+          intents.set(id, botIntent(car, profile, sim.cars, sim.track, cameraLeader));
+        }
+      }
       stepSim(sim, intents, CFG.physics.dt, cameraFrame);
       accumulator -= CFG.physics.dt;
       steps++;
     }
     if (steps >= CFG.physics.maxStepsPerFrame) accumulator = 0;
+    lastSteps = steps;
   }
-  lastSteps = steps;
 
   const standings = standingsOf(sim);
   const rankById = new Map(standings.map((car, index) => [car.id, index + 1]));
@@ -321,9 +462,18 @@ function frame(now: number): void {
   hudClock += raw;
   if (hudClock >= 0.05) {
     hudClock = 0;
+    if (phase === 'setup') {
+      // the standings panel on the setup screen is the line-up, not an in-progress classification (§12)
+      const labels = setupState.lineup.map((slot) => slot.label);
+      const shown = labels.join('|');
+      if (shown !== setupLabelsShown) {
+        setupLabelsShown = shown;
+        hud.setSlotLabels(labels);
+      }
+    }
     const raceLeader = bestByProgress(sim.cars);
-    hud.setStandings(standingsOf(sim).map((car, index): StandingRow => {
-      const slot = bus.slots[car.id];
+    if (phase !== 'setup') hud.setStandings(standingsOf(sim).map((car, index): StandingRow => {
+      const slot = bus?.slots[car.id];
       return {
         position: index + 1,
         label: slot?.label ?? `P${car.id + 1}`,
@@ -338,7 +488,7 @@ function frame(now: number): void {
         status: car.state,
         statusText:
           car.state === 'finished'
-            ? `FINISHED ${ordinal(car.finishPosition ?? index + 1)}`
+            ? `FINISHED ${ordinal(car.finishPosition ?? index + 1)}${car.walkover ? ' · walkover' : ''}`
             : car.state === 'out'
               ? `OUT · ${outNote(car)}`
               : '',
@@ -352,6 +502,8 @@ function frame(now: number): void {
         outOfViewWarning: !car.onScreen && car.oov >= CFG.visibility.warnAt,
         // §5.5: the assist is a stated, legible boost, so the standings tag it in the car's colour
         assist: car.assist > 0.05,
+        // §7.6: the rescue flash window
+        rescued: car.rescuedUntil > sim.time,
       };
     }));
 
@@ -360,8 +512,8 @@ function frame(now: number): void {
       (worst, car) => (car.state === 'live' && !car.onScreen ? Math.max(worst, car.oov) : worst),
       0,
     );
-    hud.setOutOfView((worstOov / CFG.visibility.grace) * 0.8);
-    if (showTelemetry) {
+    if (phase !== 'setup') hud.setOutOfView((worstOov / CFG.visibility.grace) * 0.8);
+    if (showTelemetry && phase !== 'setup') {
       const telemetryCar = leader ?? raceLeader ?? sim.cars[0];
       hud.updateTelemetry({
         fps: presentedFps, // what actually reaches the screen; the sim keeps ticking at the RAF/fixed-step rate (§8.1)
@@ -387,22 +539,30 @@ function frame(now: number): void {
         height: (telemetryCar?.y ?? 0) - CFG.desk.topY,
         airborne: telemetryCar ? !telemetryCar.grounded : false,
         teetering: telemetryCar?.teetering ?? false,
+        rescued: (telemetryCar?.rescuedUntil ?? 0) > sim.time,
         propHits: sim.propHits,
         carHits: sim.carHits,
         falls: sim.fellOff,
+        rescues: sim.rescues,
         airJumps: sim.airJumps,
       });
     }
   }
 
-  // §6.2: once the heat is decided the sim stops stepping and the result stands until R
-  if (sim.raceOver && !raceAnnounced) {
+  // §6.2 + §12: once the heat is decided the sim stops stepping and the results table stands
+  if (sim.raceOver && !raceAnnounced && phase !== 'setup') {
     raceAnnounced = true;
-    hud.setRaceOver(raceResultRows(), headlineForRaceOver());
+    phase = 'results';
+    hud.setCountdown(null);
+    hud.setRaceOver(
+      raceResultRows(),
+      headlineForRaceOver(),
+      { safeDesk: sim.edgeMode === 'safe' },
+      { raceAgain: () => startRace(setupState), changePlayers: () => gotoSetup() },
+    );
   }
 
   requestAnimationFrame(frame);
 }
 
 requestAnimationFrame(frame);
-

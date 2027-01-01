@@ -60,6 +60,7 @@ export function createCar(
     onScreen: true,
     human: true,
     assist: 0,
+    rescuedUntil: 0,
     teetering: false,
     falling: false,
   };

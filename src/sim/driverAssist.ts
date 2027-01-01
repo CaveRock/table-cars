@@ -47,19 +47,23 @@ export function cornerSpeedAhead(track: Track, index: number, horizon: number): 
 
 /**
  * A simple centreline-following driver (§9 seed): aim at a point on the road ahead, brake for the tightest corner in
- * the braking horizon. Used by the auto-demo for verification, and grown into the M5/M6 bots.
+ * the braking horizon. Used by the auto-demo and, through `sim/bots.ts`, the M6 bot slots.
  *
  * The aim point is deliberately *not* a fixed distance ahead. A desk hairpin turns 180° within about a metre, so a
  * driver looking a metre ahead is aiming at the road it is about to leave and sails straight through the corner into
  * the desk edge. Looking ahead scales with the radius of the tightest corner in front of the car instead: far on a
  * straight, just past the nose in a hairpin.
+ *
+ * `lineOffset` moves the aim point beside the centreline — the bot's racing-line preference and its way around a
+ * rival (§9) — clamped so the aim can never sit off the desk.
  */
 export function followTrackIntent(
   car: CarState,
   track: Track,
-  options: { lookahead?: number; speedScale?: number } = {},
+  options: { lookahead?: number; speedScale?: number; lineOffset?: number } = {},
 ): Intent {
   const speedScale = options.speedScale ?? 1;
+  const lineOffset = options.lineOffset ?? 0;
 
   const sharpestAhead = tightestCurvatureAhead(track, car.trackIndex, 0.6);
   const radiusAhead = sharpestAhead > 1e-3 ? 1 / sharpestAhead : 4;
@@ -69,9 +73,16 @@ export function followTrackIntent(
   const samples = track.samples;
   const n = samples.length;
   const ahead = (car.trackIndex + Math.round(lookahead / track.spacing)) % n;
-  const target = samples[ahead]!;
+  const sample = samples[ahead]!;
 
-  const desired = Math.atan2(target.x - car.pos.x, -(target.z - car.pos.z));
+  // the sample's right axis is (cos h, sin h); the offset aim stays clear of the desk edge it might otherwise cross
+  const margin = CFG.desk.carHalfLength + 0.06;
+  const aim = {
+    x: Math.max(-CFG.desk.halfX + margin, Math.min(CFG.desk.halfX - margin, sample.x + Math.cos(sample.heading) * lineOffset)),
+    z: Math.max(-CFG.desk.halfZ + margin, Math.min(CFG.desk.halfZ - margin, sample.z + Math.sin(sample.heading) * lineOffset)),
+  };
+
+  const desired = Math.atan2(aim.x - car.pos.x, -(aim.z - car.pos.z));
   const error = wrapAngle(desired - car.heading);
   // aiming closer means the same heading error asks for more steering, the way pure pursuit does
   const gain = 1.45 / lookahead;

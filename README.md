@@ -1,12 +1,13 @@
 # Desk Machines
 
-Local-multiplayer miniature racing on a school desk (see `GAME_SPEC.md`). Currently at **M5**: the desk is lethal. Cars
-shove each other with the shove bonus, teeter on the table edge before falling off, and are eliminated when their
-out-of-view clock runs out; trailing humans get a visible catch-up assist, and eliminated cars stay in the standings with
-their reason. The M4 desk is still there — a four-lane serpentine defined by stationery, surfaces with real grip, and
-ramps that launch jumps. It is a 4-lap heat with checkpoint-gated laps, a winner, standings, and a camera that follows
-the leader at fixed zoom. The M4 polish pass is in as well: kerb chevrons, outlined and worn stationery, position chips,
-gate chips, scrub marks, landing puffs, off-frame arrows and the out-of-view edge glow.
+Local-multiplayer miniature racing on a school desk (see `GAME_SPEC.md`). Currently at **M6**: the game modes. A setup screen
+assigns the four slots (WASD, arrows, gamepads hot-plugged by pressing a button, bots fill whatever nobody claims), the grid
+counts `3…2…1…GO` before the heat starts, and the pause menu and results table bracket every race. Lap goal and desk mode are
+per-heat options, and **SAFE DESK** rescues edge overshoots instead of dropping cars off the table (§7.6). Heat results — finish
+order, walkover, `DNF (time)` at the cap — stand in a results table with RACE AGAIN / CHANGE PLAYERS. Underneath is the M5 desk:
+cars shove each other with the shove bonus, teeter on the table edge before falling off, and are eliminated when their
+out-of-view clock runs out; trailing humans get a visible catch-up assist. The M4 desk is still there too — a four-lane
+serpentine defined by stationery, surfaces with real grip, and ramps that launch jumps.
 
 ## Run
 
@@ -20,6 +21,7 @@ npm run typecheck
 npm run lab -- tools/track-report.ts    # circuit length, sharpest corners, where the gates sit
 npm run lab -- tools/heat-report.ts     # a full heat, bare desk vs furnished desk
 npm run lab -- tools/combat-report.ts   # the M5 rules measured: shoves, edge falls, grace expiry, assist
+npm run lab -- tools/modes-report.ts    # the M6 modes measured: lethal vs safe desk, the time cap, the walkover, a soak
 npm run lab -- tools/kerb-report.ts     # where the chevron kerbs sit: lanes, props, desk edge
 npm run lab -- tools/camera-report.ts   # where the frame sits during a heat: desk coverage, void, target range
 ```
@@ -27,21 +29,24 @@ npm run lab -- tools/camera-report.ts   # where the frame sits during a heat: de
 `npm run lab -- tools/<name>.ts` runs a TypeScript tool against the real sim (Node type-stripping plus a tiny
 resolver, `tools/lab-loader.mjs`). The `tools/*.ts` files are measurement harnesses, not part of the game bundle.
 
-`http://localhost:5180/?autodemo=1` drives both cars from the centreline, which is how the race is watched and
-screenshotted without hands on keys.
+`http://localhost:5180/?autodemo=1` fills all four slots with bots — each its own seeded pace and line — which is how the race
+is watched and screenshotted without hands on keys.
 
 ## Controls
 
-| Action | P1 | P2 |
-|---|---|---|
-| Accelerate | `W` | `↑` |
-| Brake / reverse | `S` | `↓` |
-| Steer | `A` `D` | `←` `→` |
-| Toggle telemetry | `H` | |
-| Restart the heat | `R` | |
-| Pause / resume | `Esc` | |
+| Action | P1 | P2 | Gamepad (P3 / P4) |
+|---|---|---|---|
+| Accelerate | `W` | `↑` | right trigger, `A` |
+| Brake / reverse | `S` | `↓` | left trigger, `B` |
+| Steer | `A` `D` | `←` `→` | left stick, D-pad |
+| Start the race (setup screen) | `Enter` or the `RACE` button | | press any button on the pad to claim its slot |
+| Toggle telemetry | `H` | | |
+| Restart the heat | `R` | | |
+| Pause / resume (menu: Resume / Restart / Back to setup) | `Esc` | | |
 
-Two players share one keyboard: P1 gets the WASD half, P2 the arrow half (§3.2). Gamepads arrive in **M6**.
+Four slots always exist (§3.1): P1 takes the WASD half, P2 the arrow half, and P3/P4 wait for gamepads — hot-plugged by
+pressing any button on the pad during setup or the countdown, with `I J K L` as a fallback keyboard while a pad slot has no
+pad. Whatever nobody claims is driven by a bot. A pad unplugged mid-race hands its car to a bot for the rest of the heat.
 
 The game pauses automatically when the window is resized, blurred, or hidden — this is deliberate, because the
 fixed camera frame is what makes off-screen elimination fair (§5.1).
@@ -51,10 +56,10 @@ fixed camera frame is what makes off-screen elimination fair (§5.1).
 ```
 index.html                  canvas + HUD overlay (title, standings, telemetry, race-over panel, frame contract)
 src/config.ts               every tunable value (GAME_SPEC §14)
-src/main.ts                 boot, fixed-timestep loop, camera, HUD wiring, ?autodemo, dev handle `__desk` (sim read-out + `park(x, z, deg)` to place the cars and snap the camera for screenshots)
+src/main.ts                 boot, fixed-timestep loop, camera, HUD wiring, the `setup → countdown → racing → results` phase machine, ?autodemo, dev handle `__desk` (sim read-out + `start(...)` to launch a heat, `park(x, z, deg)` for screenshots)
 src/sim/types.ts            car / intent / gate types
 src/sim/car.ts              arcade car dynamics, hit stun, sliding, assist multipliers
-src/sim/desk.ts             desk boundary rules: bumper containment ('walls' test mode), scrape vs impact; 'lethal' defers to fall.ts
+src/sim/desk.ts             desk boundary rules: bumper containment ('walls' test mode), SAFE DESK containment with the rescue rule (§7.6), scrape vs impact; 'lethal' defers to fall.ts
 src/sim/collision.ts        shared oriented-box SAT + car↔car impulse resolution with the shove bonus (§8.5)
 src/sim/track.ts            circuit legs (lines + arcs), arc-length samples, checkpoint gates, lap progress, grid spots
 src/sim/props.ts            the stationery line-up, surfaces and grip, ramps and jumps, car↔prop collisions, vertical resolution
@@ -64,13 +69,17 @@ src/sim/racing.ts           gate crossings, checkpoint-gated laps, finishing, wa
 src/sim/elimination.ts      leadership with hysteresis, standings order, metre and second gaps, out-of-view freeze on leader change
 src/sim/visibility.ts       in-frame test, out-of-view timer, elimination at the grace limit (§5.4)
 src/sim/driverAssist.ts     centreline driver used by the auto demo and the M6 bots, plus bot frame-keeping (§9)
+src/sim/bots.ts             the M6 bot driver (§9): persona line/pace, gap respect, avoidance, ram brake, aggression, shove guard, anti-edge rule, stuck recovery
 src/sim/state.ts            sim state, one fixed step, lap helpers
 src/sim/rng.ts              seeded rng
 src/render/                 renderer + frame contract, camera rig, desk, circuit tape + gate tape, kerb chevrons, car + position chips, props, desk fx, off-frame arrows, textures, scene
 src/input/keyboard.ts       keyboard halves A (WASD) / B (arrows) / C (IJKL) with input smoothing
-src/input/slots.ts          which half feeds which car (M2_SLOTS)
-src/ui/hud.ts               DOM standings, telemetry, MISSED GATE / WRONG WAY, results panel
-tests/                      car + track + props + visibility + racing + kerbs + collision + fall + assist + camera unit tests
+src/input/gamepads.ts       Gamepad API polling, standard mapping + digital fallbacks, press-a-button claiming, hot-plug and pad-lost reporting (§3.2)
+src/input/slots.ts          the heat's line-up: four slot definitions, pad claims, bot swap on a dropped pad (§3.1)
+src/ui/setup.ts             setup screen: slot cards, pad claiming, lap goal and desk mode chips, RACE (§12)
+src/ui/countdown.ts         the grid countdown 3…2…1…GO as wall-clock state (§2)
+src/ui/hud.ts               DOM standings, telemetry, MISSED GATE / WRONG WAY, countdown numerals, pause menu, results panel
+tests/                      car + track + props + visibility + racing + kerbs + collision + fall + assist + camera + countdown + safeDesk + bots + gamepad + slots unit tests
 tools/track-report.ts       circuit geometry report used while tuning the loop
 tools/circuit-lab.ts        measures a candidate circuit before it is committed to `track.ts`
 tools/layout-check.ts       does the stationery fit the road: off-desk props, props in the lane, props in a gate line
@@ -79,6 +88,7 @@ tools/lanes-report.ts       the lap as an arc map: where every metre of it sits,
 tools/camera-report.ts      where the frame sits during a driven heat: desk coverage, void, target range, per-car time on frame
 tools/heat-report.ts        a whole heat, bare desk vs furnished desk, driven by the real sim, with combat counters
 tools/combat-report.ts      the M5 rules measured: shove thresholds, an edge shove kill, grace expiry, assist ramps, a demo heat on the lethal desk
+tools/modes-report.ts       the M6 modes measured: lethal vs safe desk (bot heat and a flat-out stress heat), the time cap, the walkover, a five-heat-per-mode soak
 tools/debug-drive.ts        one-car trace with prop contacts, teeters and eliminations named, for when a corner goes wrong
 tools/keysim-harness.js     keyboard autopilot for the browser: drives a car through the real key path and logs gates/laps
 ```
@@ -91,17 +101,18 @@ to pass through.
 ## Deliberate placeholders (removed at the milestone that owns them)
 
 - **Props are furniture, not machines.** Everything on the desk is static geometry with a surface and a collision
-  box (§7.4–§7.5). Rollers, seesaws, squash-soft props and knock-down pencils (§8.7) land in **M6**; `soft` props
-  already absorb rather than bounce.
+  box (§7.4–§7.5). Rollers, seesaws, squash-soft props and knock-down pencils (§8.7) are not implemented yet; `soft`
+  props already absorb rather than bounce.
 - **The two shortcuts are lines, not separate roads** — see the shortcut note under *Circuit* below.
-- **Race structure is hardcoded**, not a setup screen: 4 laps, 4 checkpoints, 120 s cap, `R` to race again. The
-  setup / pause / results screens arrive in **M6**.
-- **Bots are pace-followers, not racers.** The auto demo drives the centreline with frame-keeping (§9); awareness,
-  aggression and bot slots arrive with the M6 bot work. Gamepads, countdown, title screen and audio are M6–M7.
-- SAFE DESK mode (`rescue()`, §7.6/§8.6) is a **M6** option; the live desk is lethal.
+- **No title screen and no audio yet** — engine notes, bonks and the rescue bonk (§12) land with the M7 feel pass.
+
+*Removed in M6:* the hardcoded race structure (the setup screen picks the line-up, 1 / 4 / 8 laps and the desk mode;
+the countdown, pause menu and results table bracket every heat), the "bots are pace-followers, not racers" placeholder
+(`src/sim/bots.ts` runs the §9 awareness/aggression rules), and the SAFE DESK placeholder (`edgeMode 'safe'` is a live
+setup-screen mode with the rescue rule, §7.6).
 
 *Removed in M5:* the bumper-rail placeholder (`edgeMode 'walls'` is now only the containment test harness — the game
-runs `edgeMode 'lethal'`) and the "off-frame does not eliminate yet" placeholder.
+runs `edgeMode 'lethal'` by default) and the "off-frame does not eliminate yet" placeholder.
 
 ## Camera contract
 
@@ -219,7 +230,7 @@ second road; that is a map change, so it is an open question (§19.2) rather tha
   infinite extension of a gate line on the far side of the desk).
 - The camera retargets only after a challenger has clearly led (§5.2); a car a whole frame behind reads
   `OFF FRAME` with the drain bar.
-- Sim is deterministic for identical inputs (unit test). 103 unit tests pass.
+- Sim is deterministic for identical inputs (unit test). 154 unit tests pass.
 
 ### M4 — stationery, surfaces, jumps (measured headlessly with `tools/heat-report.ts`, seen in Chromium)
 
@@ -295,6 +306,38 @@ second road; that is a map change, so it is an open question (§19.2) rather tha
 - **Screen treatment** (§6.1, §10, §12): eliminated cars grey to 35 % opacity with a chalk puff at the last desk spot,
   no blob shadow or position chip below the desk plane; standings carry `OUT · fell off table / out of view` rows and
   the livery-coloured `ASSIST` chip; telemetry flags `TEETERING` and counts `car hits` and `falls` per heat.
-- M5 verification is headless — 103 unit tests plus the two lab reports above. In the browser, run
+- M5 verification is headless — 123 unit tests plus the two lab reports above. In the browser, run
   `http://localhost:5180/?autodemo=1`: the demo bots now keep themselves on frame, and a manual car can be driven off
   an edge, shoved, or down to an assist to see each path live.
+
+### M6 — game modes (measured headlessly with `tools/modes-report.ts`, flow verified in Chromium)
+
+- **The flow** (§2): boot → setup screen → `RACE` (or `Enter`) → grid countdown `3…2…1…GO` (3 s count + 0.7 s of GO, under
+  which the heat is already running). The countdown is wall-clock in the state machine and the sim is not stepped during it,
+  so throttle is ignored until GO and no out-of-view clock can run. `Esc` opens the clickable pause menu mid-race
+  (Resume / Restart / Back to setup); blur / tab-hide / window-resize pause **only while racing**, and a decided heat stops
+  stepping until the results panel's `RACE AGAIN` / `CHANGE PLAYERS` (or `R`) moves on.
+- **Slots and hot-plug** (§3.1, §3.2): four fixed slots, slot index = car id. Default line-up P1 WASD, P2 arrows, P3/P4
+  bot-filled. Pressing any button on an unclaimed pad claims the lowest open slot — live on the setup screen and through the
+  countdown, closed at GO; a pad that joins mid-race is inert, and a pad unplugged mid-race hands its car to a bot labelled
+  `pad lost → bot`. A pad-less pad slot drives with `I J K L` as fallback; clicking a slot cycles sources with a keyboard
+  conflict guard. Mapping measured in `tests/gamepad.test.ts`: triggers → throttle/brake, left stick X → steer (0.15 deadzone),
+  `A`/`B`/D-pad digital fallbacks.
+- **Bots hold their line** (§9): a clean 4-bot heat on the furnished lethal desk (seed 1337, 4 laps) finishes **4/4 in 41.9 s,
+  0 falls, 0 off-screen outs**, 4 bot↔bot contacts — and the same heat on a SAFE desk is *identical*: the bots never trigger the
+  rescue rule, which exists for human mistakes. Ten-minute-per-mode soak (five 12-lap heats per desk, 596 s of sim time each):
+  **0 falls, 0 rescues, 190 laps** on both modes, 16 bot↔bot contacts, and 4 camera outs per mode — all in the marathon heats
+  after combative pile-ups, where the 3 s grace expired while a knocked-about bot was still sliding (§5.4 applies to bots too;
+  a pinned bot now unsticks in 0.4 s once it is off frame, which cut these outs from 6 to 4).
+- **LETHAL vs SAFE DESK** (§7.6 × §8.6): the flat-out stress heat — four cars, throttle pinned, only the steering line — tells
+  the modes apart. On **lethal**, 3 of 4 cars are dropped off the hairpins within **8.1 s** and the heat is decided by walkover;
+  on **SAFE**, **0 falls and 420 rescues**, and the heat runs the full 120 s cap — every overshoot costs 20 % of speed and
+  0.4 s of reduced grip, nothing leaves the table. Unit-tested edges: a hard crossing rescues (cost, no stun); a slow lean on
+  an edge is a **clamp with no penalty**; an airborne overshoot is dragged back over the desk and lands with the cost; and
+  out-of-view elimination stays exactly as fatal in SAFE mode as in lethal.
+- **Race-end rules** (§6.2): the 12-lap heats on either desk score the cars still running as **DNF (time)** at the 120 s cap;
+  a field collapsed to one runner (scripted falls at t = 25) declares that runner the winner by **walkover at 25.0 s**; and a
+  car that already finished does **not** end the other runners' heat — they keep racing for their own positions (each case a
+  separate unit test).
+- **Countdown and line-up unit tests**: `3…2…1…GO` in order, the hand-over to racing, reset between heats; the M6 default
+  line-up, the slot cycle guard, and a pad claim that never steals a keyboard half.

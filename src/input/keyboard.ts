@@ -53,12 +53,15 @@ export class KeyboardHalf {
   };
 
   attach(): void {
+    // guarded so the input layer is unit-testable under Node (Vitest's default environment)
+    if (typeof window === 'undefined') return;
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
     window.addEventListener('blur', this.onBlur);
   }
 
   detach(): void {
+    if (typeof window === 'undefined') return;
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('blur', this.onBlur);

@@ -2,6 +2,60 @@
 
 Changes to `src/config.ts` values, with the reason (GAME_SPEC §16). Newest milestone section first.
 
+## M6 — game modes
+
+**New `race.countdownTime: 3` / `race.goFlash: 0.7`** (§2). Wall-clock in the app state machine (`src/ui/countdown.ts`), not sim
+state: the sim is not stepped at all during the countdown, which is the whole implementation of "throttle is ignored until GO"
+and "the out-of-view clock cannot run on the grid". 3 s is the count a kid can read; 0.7 s of `GO` overlaps the racing start so
+there is no dead moment between "countdown over" and "race started" — the heat is already running under the flash. Tests pin the
+`3,2,1,GO` sequence, the hand-over, and the reset between heats.
+
+**New `rescue` section** (§7.6, §8.6): `speedMul 0.8`, `gripMul 0.7`, `gripTime 0.4` are the spec's "loses 20 % of its speed,
+0.4 s of reduced grip". `inset 0.06` re-projects a rescued car clear inside the edge it crossed — car half-length is 0.055, so
+anything smaller lands the car still touching the edge and the next step rescues it again, flashing `RESCUED` in a chain. The
+one decision the spec text left open: the rescue *penalty* fires only above `desk.minContactSpeed` (0.35 m/s closing), the same
+§8.5 hit-vs-scrape split desk edges already use — otherwise a car merely running along an edge would be rescued every single
+step it leaned on it. Measured (`tests/safeDesk.test.ts`, `tools/modes-report.ts`): a hard crossing costs speed and grip with no
+stun; a slow lean on the edge is a silent clamp; a bot heats record **0 rescues in ten minutes per mode**, so the rule measures
+driver carelessness, nothing else.
+
+**Why SAFE is containment, not three `safeWall` props** (§7.6, implementation note): the spec sketched three authored bumper
+props at the known danger spots. Implementing rescue on `sim.edgeMode` instead (`src/sim/desk.ts`) keeps the §8.5 per-edge rules
+in one place and contains the whole perimeter — a three-wall desk is still lethal where the walls are not, and the whole point of
+the mode is "no sector of the desk ends your race".
+
+**New `bots` section** (§9):
+- `paceScale 0.92`, `lineOffset 0.05`, `speedNoise 0.03`, `aggression 0.35`, `cornerCurvature 1.5` — the §9 spec numbers;
+  `cornerCurvature 1.5` is what makes "in a corner" measurable: the hairpins sit at 2.94 m⁻¹, the straights below 0.1.
+- `avoidGap 0.16` / `avoidRange 0.45` / `gapRespect 0.25` — wider than the spec's 0.09 m avoidance bubble on purpose: two cars
+  0.07 m wide need ~0.2 m of lateral room to pass, and avoidance that first fires 0.09 m from contact is a steering request
+  too late to matter on a hairpin approach.
+- `ramBrakeClosing 0.3` — added after the avoidance unit test caught a bot *gently ramming* a rival stopped dead on its line: it
+  scaled its pace target and still arrived at 1.35 m/s, because pace scaling changes the target speed, not the momentum already
+  built up. Now a blocking rival inside `gapRespect` with over 0.3 m/s of closing gets a hard brake while the steering keeps
+  threading around it; the test requires the pass with **0 contacts**.
+- `stuckTime 0.9` / `offFrameStuckTime 0.4` / `reverseTime 0.55` — found in the seed-42 four-bot heat: a bot launched off the
+  book ramp, landed against the end cap of a pen rail, and ground the throttle into it at 0.04 m/s for the rest of the heat
+  while the pack-centred camera slid it past the grace limit — exactly the §9 failure the anti-camera exception exists to
+  prevent. A bot under 0.15 m/s for 0.9 s now reverses straight out for 0.55 s (brake at a standstill is reverse, clamped at
+  0.6 m/s ≈ 0.33 m backed off the obstacle), and it does so after only 0.4 s once it is **off frame**: frame-keeping is a pace
+  rule, and a pace rule cannot do anything to a parked car. Measured effect on the soak (five 12-lap heats per mode): off-screen
+  bot outs 6 → 4, and the remaining four all happened while a bot was *moving* after combative contacts — which frame-keeping
+  does cover.
+- No assist, ever: `botIntent` scales its own pace target only (`frameKeepScale`, `speedScale`), never touches `assist.*`, so a
+  bot can never become unbeatable (§9). Guarded by `tests/bots.test.ts`.
+
+**§6.2's last-live-car rule written down precisely** (`src/sim/racing.ts`): the M5 code ended a heat whenever *exactly one car
+was live and something was resolved*, which auto-finished the last runner the moment the winner crossed the line — a 2-car heat
+could never run to the end, and positions were invented rather than earned. The implemented rule: a **walkover** fires only when
+nobody has finished yet and at least one car has been eliminated; if the winner is already over the line, the remaining runners
+keep racing until they finish, go out, or the cap scores them (§2.5). Each ending — walkover, keep-racing, DNF — is its own unit
+test.
+
+**`gamepad.steerDeadzone: 0.15`** (§3.2): a resting left stick — and the slow drift worn pads develop — reads as zero below this.
+Triggers and the digital fallbacks are taken raw; analogue triggers are already continuous, and the keyboard attack/release
+smoothing exists to make *keyboards* competitive with pads, not to smooth pads.
+
 ## Wheel steer fix — the front axle was negated once too few (`render/carMesh.ts`)
 
 The car turned the right way but the front wheels pointed opposite the key. Cause is a frame-convention mismatch, not

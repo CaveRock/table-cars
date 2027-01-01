@@ -155,7 +155,7 @@ describe('desk containment — walls mode (§8.5)', () => {
     const car = createCar(0, { x: 0, z: CFG.desk.halfZ - 0.01 }, Math.PI / 2);
     car.vz = 2; // straight at the edge with real speed: walls would bounce it, lethal lets it go
     const contact = resolveDeskEdges(car, 1, 'lethal');
-    expect(contact).toEqual({ hit: false, scraped: false, fell: false, teetering: false });
+    expect(contact).toEqual({ hit: false, scraped: false, rescued: false, fell: false, teetering: false });
     expect(car.vz).toBe(2); // untouched: sim/fall.ts owns the edge from here
   });
 });

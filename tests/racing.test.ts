@@ -250,4 +250,43 @@ describe('finishing and the time cap (§6.2)', () => {
     expect(timeGapToLeader(running, finished)).toBeCloseTo(1.6, 6);
     expect(timeGapToLeader(finished, finished)).toBe(0);
   });
+
+  it('ends a 4-car heat by walkover when it is down to its last runner and nobody has finished (§6.2)', () => {
+    const state = createSim(4, 10);
+    const last = state.cars[0]!;
+    for (const car of state.cars.slice(1)) {
+      car.state = 'out';
+      car.outReason = 'fell';
+      car.outAt = 25;
+      car.outProgress = 9;
+    }
+    state.time = 33;
+    updateRaceState(state);
+
+    expect(last.state).toBe('finished');
+    expect(last.walkover).toBe(true);
+    expect(state.winnerId).toBe(last.id);
+    expect(state.raceOver).toBe(true);
+  });
+
+  it("a finished winner does not end the other cars' heat: the last runner keeps racing for its own position (§2.5, §6.2)", () => {
+    const state = createSim(4, 11);
+    const [winner, ...rest] = state.cars as [CarState, CarState, CarState, CarState];
+    winner.laps = state.lapTarget;
+    for (const car of rest.slice(0, 2)) {
+      car.state = 'out';
+      car.outReason = 'fell';
+      car.outAt = 30;
+      car.outProgress = 8;
+    }
+    state.time = 44;
+    updateRaceState(state);
+
+    expect(winner.state).toBe('finished');
+    expect(state.winnerId).toBe(winner.id);
+    const trailing = rest[2]!;
+    expect(trailing.state).toBe('live'); // not folded into the result: it must still finish, fall, or hit the cap
+    expect(trailing.walkover ?? false).toBe(false);
+    expect(state.raceOver).toBe(false);
+  });
 });

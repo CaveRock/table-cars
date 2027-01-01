@@ -1,4 +1,5 @@
 import { CFG } from '../config';
+import type { DeskEdgeMode } from '../sim/desk';
 
 export interface Telemetry {
   fps: number;
@@ -27,11 +28,15 @@ export interface Telemetry {
   airborne: boolean;
   /** the car is teetering on the desk edge: 1–2 support samples left (§8.6) */
   teetering: boolean;
+  /** the car is inside the window right after a SAFE DESK rescue (§7.6) */
+  rescued: boolean;
   propHits: number;
   /** car↔car impacts this heat (§8.5) */
   carHits: number;
   /** cars eliminated by falling off the table this heat (§8.6) */
   falls: number;
+  /** rescues this heat under SAFE DESK (§7.6) */
+  rescues: number;
   airJumps: number;
 }
 
@@ -64,6 +69,8 @@ export interface StandingRow {
   outOfViewWarning: boolean;
   /** catch-up assist is active for this car (§5.5): the standings tag it in the car's colour (§12) */
   assist: boolean;
+  /** this car took a SAFE DESK rescue within the last flash window (§7.6) */
+  rescued: boolean;
 }
 
 export interface RaceResultRow {
@@ -76,13 +83,31 @@ export interface RaceResultRow {
   time: number;
   /** seconds behind the winner (0 for the winner) */
   gap: number;
+  bestLap: number;
+  /** how it got here: finish time, walkover, DNF (time), or an elimination reason (§6.2) */
   note: string;
 }
 
-const MODE_LABEL: Record<typeof CFG.desk.edgeMode, string> = {
+export interface RaceOptionsShown {
+  laps: number;
+  edgeMode: DeskEdgeMode;
+}
+
+export interface PauseActions {
+  resume(): void;
+  restart(): void;
+  quitToSetup(): void;
+}
+
+export interface ResultsActions {
+  raceAgain(): void;
+  changePlayers(): void;
+}
+
+const MODE_LABEL: Record<DeskEdgeMode, string> = {
   walls: 'EDGES: WALLS (containment test mode)',
   lethal: 'EDGES: LETHAL (§8.6)',
-  safe: 'EDGES: SAFE DESK',
+  safe: 'EDGES: SAFE DESK (§7.6)',
 };
 
 const ORDINAL = ['1st', '2nd', '3rd', '4th'];
@@ -104,6 +129,8 @@ export class Hud {
   private readonly help = el('panel-help');
   private readonly mode = el('panel-mode');
   private readonly pausedPanel = el('paused');
+  private readonly pausedLabel = el('paused-label');
+  private readonly countdown = el('countdown');
   private readonly racePanel = el('raceover');
   private readonly vignette = el('oov-vignette');
 
@@ -121,18 +148,29 @@ export class Hud {
       .join('');
   }
 
-  setMode(frame: { w: number; h: number; clamped: boolean }): void {
+  /** §12 header strip: the heat's own options (setup screen, M6), not the compile-time defaults. */
+  setMode(options: RaceOptionsShown, frame: { w: number; h: number; clamped: boolean }): void {
     const aspectWarning = frame.clamped
       ? `\n<span class="warn">⚠ frame clamped by window aspect</span>`
       : '';
     this.mode.innerHTML =
-      `${MODE_LABEL[CFG.desk.edgeMode]}\n` +
+      `${MODE_LABEL[options.edgeMode]}\n` +
       `frame ${frame.w.toFixed(2)} m × ${frame.h.toFixed(2)} m\n` +
-      `${CFG.race.laps} laps · ${CFG.race.checkpoints} gates · cap ${CFG.race.timeCap}s${aspectWarning}`;
+      `${options.laps} laps · ${CFG.race.checkpoints} gates · cap ${CFG.race.timeCap}s${aspectWarning}`;
   }
 
   setTelemetry(visible: boolean): void {
     this.tele.style.display = visible ? 'block' : 'none';
+  }
+
+  /** §2: the grid countdown, big and centre-screen. Null clears it. */
+  setCountdown(text: string | null): void {
+    if (text === null) {
+      this.countdown.style.display = 'none';
+      return;
+    }
+    this.countdown.style.display = 'block';
+    this.countdown.textContent = text;
   }
 
   /**
@@ -173,6 +211,8 @@ export class Hud {
         const flags = [
           row.missedGate ? '<span class="warn">MISSED GATE</span>' : '',
           row.wrongWay ? '<span class="warn">WRONG WAY</span>' : '',
+          // §7.6: a rescue is a cost the player must see they paid
+          row.rescued ? '<span class="warn">RESCUED</span>' : '',
         ]
           .filter(Boolean)
           .join(' ');
@@ -205,20 +245,52 @@ export class Hud {
       .join('');
   }
 
-  /** §6.2: the heat is decided. M6 replaces this with the full results screen. */
-  setRaceOver(rows: RaceResultRow[], headline: string): void {
+  /** §13 pause menu: Resume / Restart race / Back to setup, clickable as well as the Esc key. */
+  wirePauseActions(actions: PauseActions): void {
+    el('pause-resume').onclick = actions.resume;
+    el('pause-restart').onclick = actions.restart;
+    el('pause-quit').onclick = actions.quitToSetup;
+  }
+
+  setPaused(paused: boolean, reason?: string): void {
+    if (paused) {
+      this.pausedPanel.style.display = 'block';
+      this.pausedLabel.textContent = `PAUSED${reason ? ` (${reason})` : ''}`;
+    } else {
+      this.pausedPanel.style.display = 'none';
+    }
+  }
+
+  /** §6.2 + §12: the results table — positions, gaps, laps, best lap, out reasons — with the M6 flow buttons. */
+  setRaceOver(
+    rows: RaceResultRow[],
+    headline: string,
+    options: { safeDesk: boolean },
+    actions: ResultsActions,
+  ): void {
     this.racePanel.style.display = 'block';
+    const tag = options.safeDesk ? ' <span class="done">SAFE DESK</span>' : '';
     this.racePanel.innerHTML =
-      `<div class="name">${headline}</div>` +
+      `<div class="name">${headline}${tag}</div>` +
+      `<table class="results"><tr><th></th><th>player</th><th>laps</th><th>time</th><th>gap</th><th>best lap</th><th></th></tr>` +
       rows
         .map(
           (row) =>
-            `<span class="dot" style="color:${row.colour}">●</span> ${ordinal(row.position)}  ${row.label}  ` +
-            `lap ${row.laps}/${row.lapTarget}  ${row.time.toFixed(1)}s  ` +
-            `${row.position === 1 ? '' : `+${row.gap.toFixed(1)}s  `}<span class="dim">${row.note}</span>`,
+            `<tr><td>${ordinal(row.position)}</td>` +
+            `<td><span class="dot" style="color:${row.colour}">●</span> ${row.label}</td>` +
+            `<td>${row.laps}/${row.lapTarget}</td>` +
+            `<td>${row.time.toFixed(1)}s</td>` +
+            `<td>${row.position === 1 ? '—' : row.gap > 0 ? `+${row.gap.toFixed(1)}s` : '—'}</td>` +
+            `<td>${row.bestLap > 0 ? `${row.bestLap.toFixed(1)}s` : '—'}</td>` +
+            `<td class="dim">${row.note}</td></tr>`,
         )
-        .join('<br>') +
-      `<br><span class="dim">press R to race again</span>`;
+        .join('') +
+      `</table>` +
+      `<div class="panel-buttons">` +
+      `<button id="race-again">RACE AGAIN</button> <button id="change-players">CHANGE PLAYERS</button>` +
+      `<span class="dim">  or press R</span></div>`;
+    el('race-again').onclick = actions.raceAgain;
+    el('change-players').onclick = actions.changePlayers;
   }
 
   clearRaceOver(): void {
@@ -229,6 +301,7 @@ export class Hud {
     const slide = t.sliding > 0.02 ? '  <span class="warn">SLIDING</span>' : '';
     const air = t.airborne ? '  <span class="warn">AIRBORNE</span>' : '';
     const teeter = t.teetering ? '  <span class="warn">TEETERING</span>' : '';
+    const rescued = t.rescued ? '  <span class="warn">RESCUED</span>' : '';
     const gateState = t.lapClean ? `${t.gatesCleared}/${t.gatesTotal}` : 'lap void';
     this.tele.innerHTML =
       `fps        ${t.fps.toFixed(0).padStart(4)}   steps/frame ${t.simSteps}\n` +
@@ -236,17 +309,8 @@ export class Hud {
       `speed      ${(t.speed * 100).toFixed(1).padStart(6)} cm/s   (${t.speed.toFixed(2)} m/s)\n` +
       `v long     ${t.vLong.toFixed(3).padStart(7)}   v lat ${t.vLat.toFixed(3).padStart(7)}${slide}\n` +
       `pos        x ${t.x.toFixed(3)}  z ${t.z.toFixed(3)}   heading ${t.headingDeg.toFixed(1)}°\n` +
-      `standing   ${t.surface.padEnd(14)} ${(t.height * 100).toFixed(1).padStart(5)} cm${air}${teeter}\n` +
+      `standing   ${t.surface.padEnd(14)} ${(t.height * 100).toFixed(1).padStart(5)} cm${air}${teeter}${rescued}\n` +
       `lap        ${t.lap}/${t.lapTarget}  gates ${gateState}  best ${t.bestLap.toFixed(1)}s\n` +
-      `car hits   ${t.carHits}   stationery hits ${t.propHits}   jumps ${t.airJumps}   falls ${t.falls}   leader changes ${t.leaderChanges}`;
-  }
-
-  setPaused(paused: boolean, reason?: string): void {
-    if (paused) {
-      this.pausedPanel.style.display = 'block';
-      this.pausedPanel.textContent = `PAUSED${reason ? ` (${reason})` : ''}\npress Esc to resume`;
-    } else {
-      this.pausedPanel.style.display = 'none';
-    }
+      `car hits   ${t.carHits}   stationery hits ${t.propHits}   jumps ${t.airJumps}   falls ${t.falls}   rescues ${t.rescues}   leader changes ${t.leaderChanges}`;
   }
 }

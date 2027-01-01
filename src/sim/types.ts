@@ -87,6 +87,11 @@ export interface CarState {
   human: boolean;
   /** live assist strength 0..1 (§5.5), written every step by `sim/assist.ts`; 0 disables the bonuses */
   assist: number;
+  /**
+   * SAFE DESK (§7.6): sim time until which this car carries the grip penalty of its latest rescue, and the
+   * window during which the HUD flashes `RESCUED`. 0 when never rescued.
+   */
+  rescuedUntil: number;
   /** 1–2 support samples left on the desk: grip halved, and the next hard contact tips the car out (§8.6) */
   teetering: boolean;
   /** the support test lost the desk: the car falls, with no grip and no steering (§8.6) */

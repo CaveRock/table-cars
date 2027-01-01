@@ -2,7 +2,7 @@ import { CFG } from '../config';
 import { updateAssist } from './assist';
 import { createCar, stepCar } from './car';
 import { resolveCarContacts } from './collision';
-import { resolveDeskEdges } from './desk';
+import { resolveDeskEdges, rescueOffDeskAirborne, type DeskEdgeMode } from './desk';
 import { updateLeadership, leaderOf } from './elimination';
 import { integrateFall, resolveFalling } from './fall';
 import {
@@ -55,6 +55,10 @@ export interface SimState {
   airJumps: number;
   /** laps a car must complete to finish the heat (§14) */
   lapTarget: number;
+  /** which desk-edge rule this heat runs under (§7.6): lethal, or SAFE DESK with rescues (§14) */
+  edgeMode: DeskEdgeMode;
+  /** rescues this heat under SAFE DESK (§7.6), for the telemetry read-out and the soak checks */
+  rescues: number;
   /** cars that have finished so far, which is also their position order (§6.2) */
   finishedCount: number;
   /** id of the first car over the line, -1 while nobody has finished */
@@ -70,7 +74,21 @@ const GRID_BOUNDS: DeskBounds = {
   clearance: CFG.desk.carHalfLength + CFG.desk.gridClearance,
 };
 
-export function createSim(carCount = 2, seed = 1, props: PropDef[] = DESK_PROPS): SimState {
+/**
+ * What the setup screen chooses for a heat (§12, M6): the lap count and the desk-edge rule. Everything else
+ * about a heat comes straight from `CFG` (§14). Omitted keys fall back to the tunables.
+ */
+export interface RaceOptions {
+  laps?: number;
+  edgeMode?: DeskEdgeMode;
+}
+
+export function createSim(
+  carCount = 2,
+  seed = 1,
+  props: PropDef[] = DESK_PROPS,
+  options: RaceOptions = {},
+): SimState {
   const track = createTrack(TRACK_OPTIONS);
   const cars: CarState[] = gridSpots(track, carCount, GRID_BOUNDS).map((spot, i) =>
     createCar(i, spot, spot.heading, { index: track.indexAtS(spot.s), s: spot.s }),
@@ -94,7 +112,9 @@ export function createSim(carCount = 2, seed = 1, props: PropDef[] = DESK_PROPS)
     propHits: 0,
     carHits: 0,
     airJumps: 0,
-    lapTarget: CFG.race.laps,
+    lapTarget: options.laps ?? CFG.race.laps,
+    edgeMode: options.edgeMode ?? CFG.desk.edgeMode,
+    rescues: 0,
     finishedCount: 0,
     winnerId: -1,
     raceOver: false,
@@ -147,13 +167,17 @@ export function stepSim(state: SimState, intents: Map<number, Intent>, dt: numbe
   const hardContact = new Map<number, boolean>();
 
   // 2. drive on whatever the car is standing on (§8.3): paper and ruler grip more, ink grips far less,
-  //    teetering halves grip (§8.6), and a trailing human's assist lifts speed, throttle and grip (§5.5)
+  //    teetering halves grip (§8.6), a rescue costs grip for a moment (§7.6), and a trailing human's assist
+  //    lifts speed, throttle and grip (§5.5)
   for (const car of state.cars) {
     if (car.state !== 'live' || car.falling) continue;
     before.set(car.id, { x: car.pos.x, z: car.pos.z });
     const intent = intents.get(car.id);
+    const rescueGrip = state.time < car.rescuedUntil ? CFG.rescue.gripMul : 1;
     const gripMul =
-      gripMultiplierAt(car, state.props, state.time) * (car.teetering ? CFG.fall.teeterGripMul : 1);
+      gripMultiplierAt(car, state.props, state.time) *
+      (car.teetering ? CFG.fall.teeterGripMul : 1) *
+      rescueGrip;
     stepCar(car, intent ?? idleIntent(), dt, state.time, { gripMul, airborne: !car.grounded }, car.assist);
 
     // ramps: leaving a lip fast enough turns the drive into a jump (§8.4)
@@ -185,12 +209,12 @@ export function stepSim(state: SimState, intents: Map<number, Intent>, dt: numbe
     hardContact.set(contact.b, true);
   }
 
-  // 5. desk edges: lethal mode runs the support test (§8.6); walls/safe containment is the test harness
-  //    and (for 'safe') the M6 rescue placeholder
+  // 5. desk edges: lethal mode runs the support test (§8.6); 'walls' containment is the test harness;
+  //    'safe' containment applies the §7.6/§8.6 rescue, including for a jump that overshoots the desk
   for (const car of state.cars) {
     if (car.state !== 'live' || car.falling) continue;
 
-    if (CFG.desk.edgeMode === 'lethal') {
+    if (state.edgeMode === 'lethal') {
       resolveFalling(car, hardContact.get(car.id) ?? false);
       // a jump that flew past the edge lands on nothing: gone when it drops past the elimination height (§8.6)
       if (!car.grounded && car.y < CFG.fall.eliminateY) {
@@ -198,8 +222,10 @@ export function stepSim(state: SimState, intents: Map<number, Intent>, dt: numbe
         continue;
       }
     } else {
-      const contact = resolveDeskEdges(car, state.time);
+      const contact = resolveDeskEdges(car, state.time, state.edgeMode);
       if (contact.hit) state.contacts++;
+      if (contact.rescued) state.rescues++;
+      if (state.edgeMode === 'safe' && rescueOffDeskAirborne(car, state.time)) state.rescues++;
     }
 
     const at = before.get(car.id);

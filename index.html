@@ -31,20 +31,61 @@
         backdrop-filter: blur(3px);
       }
       #panel-title { top: 14px; right: 14px; text-align: right; }
-      #panel-title .name { font-size: 15px; letter-spacing: 0.14em; color: var(--accent); }
       #panel-standings { top: 14px; left: 14px; min-width: 250px; max-width: 40%; }
       #panel-tele { top: 176px; left: 14px; min-width: 250px; max-width: 48%; }
       #panel-help { bottom: 14px; left: 14px; }
       #panel-mode { bottom: 14px; right: 14px; text-align: right; }
+
       #paused, #raceover {
         position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
         padding: 14px 22px; border-radius: 8px; background: var(--hud-bg);
         border: 1px solid rgba(255, 255, 255, 0.14);
         font-size: 14px; letter-spacing: 0.1em; text-align: center; display: none;
-        white-space: nowrap;
+        pointer-events: auto;
       }
       #raceover { border-color: rgba(255, 204, 77, 0.45); }
       #raceover .name { font-size: 16px; letter-spacing: 0.16em; color: var(--accent); }
+
+      /* §13 pause menu and §12 results table are clickable overlays */
+      button {
+        font-family: inherit; font-size: 12px; letter-spacing: 0.08em;
+        color: var(--hud-fg); background: rgba(255, 255, 255, 0.08);
+        border: 1px solid rgba(255, 255, 255, 0.25); border-radius: 5px;
+        padding: 5px 10px; margin: 0 4px; cursor: pointer;
+      }
+      button:hover { background: rgba(255, 255, 255, 0.18); }
+      .panel-buttons { margin-top: 10px; white-space: nowrap; }
+      table.results { margin: 10px auto 0; border-collapse: collapse; font-size: 12px; letter-spacing: 0.04em; }
+      table.results th, table.results td { padding: 3px 10px; text-align: left; border-bottom: 1px solid rgba(255, 255, 255, 0.08); }
+      table.results th { color: var(--hud-dim); font-weight: 400; }
+
+      /* §2: the countdown numerals, centre screen */
+      #countdown {
+        position: absolute; top: 38%; left: 50%; transform: translate(-50%, -50%);
+        font-size: 72px; letter-spacing: 0.2em; color: var(--accent);
+        text-shadow: 0 2px 18px rgba(0, 0, 0, 0.6); display: none; pointer-events: none;
+      }
+
+      /* §12 setup screen */
+      #setup { position: absolute; inset: 0; display: none; pointer-events: auto; background: rgba(10, 14, 18, 0.55); }
+      #setup.visible { display: grid; place-items: center; }
+      .setup-box {
+        background: var(--hud-bg); border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 10px;
+        padding: 20px 26px; max-width: 760px; font-size: 13px; line-height: 1.7;
+        white-space: normal; backdrop-filter: blur(4px);
+      }
+      .setup-title { font-size: 16px; letter-spacing: 0.18em; color: var(--accent); margin-bottom: 12px; }
+      .setup-cards { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+      .setup-cards .slot {
+        text-align: left; min-width: 190px; padding: 8px 10px; font-size: 12px;
+        background: rgba(255, 255, 255, 0.05);
+      }
+      .setup-line { margin: 8px 0; white-space: normal; }
+      .chip { padding: 3px 9px; margin: 0 2px; }
+      .chip.on { background: #2f6f8f; border-color: #6cb0cc; color: #eaf4f8; }
+      .setup-race { font-size: 15px; letter-spacing: 0.14em; padding: 9px 22px; margin-top: 6px; color: var(--accent); border-color: rgba(255, 204, 77, 0.5); }
+      .pad { color: var(--hud-dim); margin-right: 8px; }
+
       .dim { color: var(--hud-dim); }
       .warn { color: #ff8f6b; }
       .leader { color: var(--accent); }
@@ -88,8 +129,17 @@
         <div class="panel" id="panel-tele"></div>
         <div class="panel" id="panel-help"></div>
         <div class="panel" id="panel-mode"></div>
-        <div id="paused"></div>
+        <div id="countdown"></div>
+        <div id="paused">
+          <div id="paused-label"></div>
+          <div class="panel-buttons">
+            <button id="pause-resume">RESUME</button>
+            <button id="pause-restart">RESTART</button>
+            <button id="pause-quit">BACK TO SETUP</button>
+          </div>
+        </div>
         <div id="raceover"></div>
+        <div id="setup"></div>
       </div>
     </div>
     <script type="module" src="/src/main.ts"></script>

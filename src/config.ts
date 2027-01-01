@@ -29,7 +29,8 @@ export const CFG = {
      * 'lethal' = spec default (§8.6): teeter + fall off the table (M5, `sim/fall.ts`).
      * 'walls'  = bumper containment. No longer the game mode; kept for the unit tests that hold the
      *            containment rules (§8.5) against a desk that cannot kill.
-     * 'safe'   = SAFE DESK mode (§7.6): rescue back onto the desk. Implemented in M6.
+     * 'safe'   = SAFE DESK mode (§7.6, live since M6): containment with the `rescue()` rule — a car that would
+     *            leave the desk is pulled back inside, loses 20 % speed and gets 0.4 s of reduced grip.
      */
     edgeMode: 'lethal' as 'walls' | 'lethal' | 'safe',
     edgeRestitution: 0.35,
@@ -108,9 +109,9 @@ export const CFG = {
     leaderHysteresisTime: 0.4,
   },
 
-  /** Race structure: laps, checkpoints, time cap (§7.1, §6.2). */
+  /** Race structure: laps, checkpoints, time cap, countdown (§7.1, §6.2, §2). */
   race: {
-    /** 1 / 4 / 8 on the setup screen (M6); 4 is the default heat (§14) */
+    /** 1 / 4 / 8 on the setup screen (live since M6); 4 is the default heat (§14) */
     laps: 4,
     /** beyond this, live cars are scored `DNF (time)` (§6.2) */
     timeCap: 120,
@@ -125,6 +126,10 @@ export const CFG = {
     gateHalfSpan: 0.45,
     /** how long MISSED GATE / WRONG WAY stays on screen (§12) */
     flashTime: 1.2,
+    /** §2: the grid countdown 3…2…1…GO. The sim does not step, so throttle is ignored, until GO. Seconds. */
+    countdownTime: 3,
+    /** how long GO stays on screen after the count; the race starts under it (§2) */
+    goFlash: 0.7,
   },
 
   /** Stationery physics (§8.3–§8.5). M4 props are static; rollers and seesaws arrive in M5 (§8.7). */
@@ -204,9 +209,63 @@ export const CFG = {
     },
   },
 
+  /**
+   * SAFE DESK (§7.6, live since M6): the `rescue()` rule (§8.6) that replaces the fall-off-table elimination.
+   * A rescue always costs speed and grip, so a careless driver still loses ground; off-screen elimination is unchanged.
+   */
+  rescue: {
+    /** speed kept after a rescue: 20 % gone (§8.6) */
+    speedMul: 0.8,
+    /** grip multiplier for `gripTime` seconds after a rescue */
+    gripMul: 0.7,
+    gripTime: 0.4,
+    /** a rescued car is re-projected this far inside the edge it crossed (§8.6) */
+    inset: 0.06,
+  },
+
   keyboard: {
     attackTime: 0.12,
     releaseTime: 0.08,
+  },
+
+  /** Gamepad reads (§3.2). */
+  gamepad: {
+    /** left stick X below this reads as zero, so a resting stick or a drift-worn pad idles */
+    steerDeadzone: 0.15,
+  },
+
+  /**
+   * Bots (§9), live since M6: one "Standard" difficulty, entirely in the driver layer — they only ever scale
+   * their own pace *target*, never sim dynamics, so a bot can never become unbeatable.
+   */
+  bots: {
+    /** base pace as a fraction of the corner-speed limit; ~15 s laps at this desk (§9) */
+    paceScale: 0.92,
+    /** seeded ±racing-line offset from the centreline, metres */
+    lineOffset: 0.05,
+    /** seeded ±pace noise, as a fraction */
+    speedNoise: 0.03,
+    /** a rival this close to the bot's planned path (centre-to-centre, metres) forces a pass around it */
+    avoidGap: 0.16,
+    /** how far ahead a bot looks for a rival to avoid, metres */
+    avoidRange: 0.45,
+    /** metres: a rival this close and slower makes the bot respect the gap rather than ram it */
+    gapRespect: 0.25,
+    /** a rival closing this fast from this far behind makes the bot ease off (the shove guard, §9) */
+    shoveWatch: 0.3,
+    shoveClosing: 0.25,
+    /** 0..1 (§14): the seeded dice for "this bot presses rivals' flanks in corners"; never drives into an open edge */
+    aggression: 0.35,
+    /** corner curvature (m⁻¹) above which the aggression flank bias applies */
+    cornerCurvature: 1.5,
+    /** braking instead of ramming: closing this fast (m/s) on a blocking rival within `gapRespect` forces a brake */
+    ramBrakeClosing: 0.3,
+    /** stuck recovery (§9): grounded and this long under 0.15 m/s, and the bot backs out rather than grinding */
+    stuckTime: 0.9,
+    /** …and this long when the car is already off frame: the anti-camera exception cannot work on a parked bot (§9) */
+    offFrameStuckTime: 0.4,
+    /** how long the reverse manoeuvre lasts (s); after it the bot drives normally again */
+    reverseTime: 0.55,
   },
 
   /** Out-of-view rule (§5.4). The timer warns in M4 and eliminates in M5. */

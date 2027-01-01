@@ -170,7 +170,9 @@ export function updateRaceState(state: SimState): void {
     return;
   }
 
-  // everyone else has been eliminated and nobody has finished: the last runner takes it (§6.2)
+  // everyone else has been eliminated and nobody has finished: the last runner is declared the winner (§6.2).
+  // If the winner is already over the line, the remaining runners *keep racing* until they finish, are out,
+  // or the time cap scores them (§2.5, §6.2) — the heat is decided, but their positions are still earned.
   const eliminated = state.cars.filter((car) => car.state === 'out').length;
   if (stillLive.length === 1 && eliminated > 0 && state.winnerId < 0) {
     const last = stillLive[0]!;

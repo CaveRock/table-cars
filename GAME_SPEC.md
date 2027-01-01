@@ -58,6 +58,12 @@ the standings. See `README.md` for the current placeholders and how to run it.
 6. **Results table** — finishing positions, laps completed, gaps, best lap, elimination reasons.
    Rematch (same setup) or change players.
 
+**Implemented in M6** (`src/main.ts` state machine, `src/ui/setup.ts`, `src/ui/countdown.ts`). The app boots into the setup
+screen; slots claim pads live while it stands (press any button on a pad). The countdown is wall-clock inside the state
+machine and is *not* sim state: the sim is never stepped during it, which is what "throttle is ignored until GO" and "the
+out-of-view clock does not run during the countdown" (§5.4) both reduce to. `GO` stays on screen for `race.goFlash` while
+the heat runs under it. `setup → countdown → racing → results`, with the pause menu (§13) as an overlay of `racing` only.
+
 ---
 
 ## 3. Players and input
@@ -76,6 +82,13 @@ Four slots, P1–P4, always the same player colours:
   any mix; a gamepad player may also use `I J K L` as a fallback keyboard half.
 - Any slot left unclaimed can be filled with a bot. 1 human + 3 bots is the default solo setup.
 - All four cars exist in one shared view. **No split-screen.**
+
+**Implemented in M6** (`src/input/slots.ts`, `src/ui/setup.ts`): four fixed slots, slot index = car id. The default line-up is
+P1 keyboard A, P2 keyboard B, and P3/P4 bot-filled until something claims them — a slot is never car-less, which is the
+"Gamepad 1 (or bot)" row above read the other way round: a bot drives whatever nobody claims. Pressing any button on an
+unclaimed pad claims the lowest open slot, live on the setup screen and during the countdown. Clicking a slot cycles its
+source, with a conflict guard that never hands the same keyboard half to two slots; the `I J K L` fallback half rides the
+first pad slot while that slot has no pad and no other slot has claimed keyboard C.
 
 ### 3.2 Input model
 Everything downstream consumes a per-car intent, never raw devices:
@@ -97,6 +110,13 @@ interface Intent { throttle: number; brake: number; steer: number } // all 0..1,
   dropped mid-race hands the car to a bot for the remainder (HUD flags `pad lost → bot`).
 - `Esc` pauses (Resume / Restart / Quit to setup). `R` restarts the race.
 - No touch/mobile support in v1. Desktop keyboard + gamepads only.
+
+**Implemented in M6** (`src/input/gamepads.ts`): the standard mapping is read through the analogue axes — right/left triggers for
+throttle/brake, left stick X for steer with a 0.15 deadzone — falling back to `A`, `B` and the D-pad when analogue reads are
+absent. Hot-plug is polling-based: the manager reads `navigator.getGamepads()` on every frame and watches for pads appearing,
+vanishing, or being pressed, so no `gamepadconnected` listener is needed at all. Claims are open during setup and countdown and
+close at GO: a pad that joins mid-race stays inert until the next heat, and a pad dropped mid-race swaps its slot to a bot
+(`pad lost → bot` in the standings) that drives the car for the rest of the heat.
 
 ---
 
@@ -286,6 +306,12 @@ only way to be eliminated.
 - Results table: position, player + colour chip, laps completed, total time or time-out, gap to winner,
   best lap, elimination reason.
 
+**Implemented in M6** (`src/sim/racing.ts` `updateRaceState`, `src/ui/hud.ts`). One clarification found while writing the rule down:
+the "only one live car is left" clause is a *walkover* only when nobody has finished yet — the last runner is then declared the
+winner and the heat ends. If the winner is already over the line, the remaining runners **keep racing** until they finish, are
+eliminated, or the time cap scores them: the heat is decided, but their positions are still earned (§2.5). The results table
+carries `FINISHED n · walkover`, `OUT · fell off table / out of view`, and `DNF (time)`, with the `SAFE DESK` tag on safe-desk heats.
+
 ---
 
 ## 7. The map: "Classroom Table"
@@ -473,6 +499,14 @@ learn the track without the perimeter ending their race.
 - The HUD header and the results table show a `SAFE DESK` tag so a safe-desk result is never mistaken for a
   lethal-desk one. Bots use the same driving parameters in both modes.
 
+**Implemented in M6** (`src/sim/desk.ts`, per-heat `sim.edgeMode` chosen on the setup screen). Rather than three authored
+`safeWall` props, SAFE mode contains the whole desk edge — containment is a property of the mode, so the same §8.5 hit-vs-scrape
+split applies: a crossing with real closing speed triggers the **rescue** (`rescue.speedMul` 0.80 speed kept, `rescue.gripMul` 0.70
+for `rescue.gripTime` 0.4 s, re-projected `rescue.inset` 0.06 m inside the edge, `RESCUED` flash), while a car merely leaning on
+an edge is clamped with no penalty, so an edge-runner is not punished every step. A jump that flies past the edge is dragged back
+over the desk (`rescueOffDeskAirborne`) and lands with the same cost. Off-screen elimination is unchanged, `SAFE DESK` appears in
+the mode strip and the results headline, and a rescue is a cost, never a stun: steering authority is untouched.
+
 ---
 
 ## 8. Simulation model
@@ -656,7 +690,20 @@ Bots exist so the game is playable solo and so camera/elimination rules can be t
 **Implemented in M5** as the driver layer's first slice (`src/sim/driverAssist.ts` `frameKeepScale`, tunables
 `assist.frameKeep.behindMul` 1.12 / `aheadMul` 0.80): an off-frame bot multiplies its own pace *target* — up when it is
 behind the car the camera is following, down when it has run ahead of the frame — and the sim dynamics are untouched.
-The awareness/aggression rules above grow on top of this in **M6**.
+
+**Implemented in M6** (`src/sim/bots.ts`): `botIntent` runs `followTrackIntent` (the §9 driver, its aim point scaled by the radius
+of the tightest corner ahead rather than a fixed 0.18 m) with the persona's seeded line offset and pace noise, plus the awareness
+rules grown on top: gap respect (a rival within `bots.gapRespect` scales the pace target down), a brake rather than a ram when it
+is closing on a blocking rival (`bots.ramBrakeClosing`), passing on the side that clears the rival (`bots.avoidGap`), the aggression
+dice (`bots.aggression` 0.35 of the bots shadow a rival's inside flank in corners — curvature above `bots.cornerCurvature` — and
+lean into a car already teetering), the corner-exit shove guard (`bots.shoveWatch`), the anti-edge rule (a bot brakes and turns
+inward rather than accelerating into an open desk edge — which is what makes *falling off the table* the way a bot can leave a
+heat), and a stuck recovery (pinned at a standstill for `bots.stuckTime`, it reverses out for `bots.reverseTime` rather than
+grinding a prop forever, since a parked bot is the one thing that lets the camera leave it behind). All of it is driver layer:
+bots scale their own pace target and steering only, never touch `assist.*` or sim dynamics. Measured in `tools/modes-report.ts`:
+a clean 4-bot heat on the furnished lethal desk finishes 4/4 with 0 falls and 0 off-screen outs, and a five-heat-per-mode soak
+(≈10 min of sim time per mode) ends with 0 falls on a lethal desk and 0 rescues on a safe one — the bots drive the line, and the
+rescue rule exists for human mistakes.
 - Bots are slotted into any unclaimed slot. Slot order P1 → P4 fills from the lowest free slot.
 
 ---
@@ -767,6 +814,14 @@ the transparency panel that makes a surface change visible rather than felt-only
 (1–2 support samples left, §8.6) and counts `car hits` and `falls` per heat, and the standings carry the §5.5 `ASSIST`
 chip in the car's own colour — combat and assist are legible on screen, not implied.
 
+Implemented in M6: the **setup screen** (four slot cards showing what drives each car and how to claim it, `LAP GOAL: 1 / 4 / 8`
+and `DESK EDGES: LETHAL / SAFE DESK` chips, a `RACE` button — `Enter` works too); the **countdown numerals** centre-screen
+(`3…2…1…GO`, `GO` lingering under the racing start); the **pause menu** as a clickable Resume / Restart race / Back to setup
+overlay; and the **results table** — ordinal, player chip, laps, time or score time, gap to winner, best lap, how each car got
+there — with `RACE AGAIN` / `CHANGE PLAYERS` and the `SAFE DESK` tag. The mode strip carries the heat's own options (edge mode,
+laps, cap) rather than the compile-time defaults; the standings flash `RESCUED` on a car inside the rescue window (§7.6), and the
+telemetry counts `rescues` per heat alongside `falls`.
+
 ---
 
 ## 13. Technical architecture
@@ -804,7 +859,7 @@ src/
     gamepads.ts           Gamepad API polling, hot-plug, mapping
     slots.ts              slot ↔ source assignment, bot filling
   ui/
-    setup.ts  hud.ts  pause.ts  results.ts   (DOM overlay)
+    setup.ts  countdown.ts  hud.ts     (DOM overlay: setup screen, countdown, standings, telemetry, pause menu, results table)
   audio/
     audio.ts              WebAudio engine, SFX cues
 tests/
@@ -835,7 +890,7 @@ window resizing mid-race changes fairness — resizing during a race is blocked 
 | `car.slipRatio` | 0.30 | slide threshold vs speed |
 | `car.drag` | 0.55 /s | coast-down |
 | `car.hitStun` | 0.40 s | steering authority reduction after a hit |
-| `desk.edgeMode` | `lethal` | spec default since M5 (§8.6); `walls` is kept as the containment test harness, `safe` is SAFE DESK in M6 |
+| `desk.edgeMode` | `lethal` | spec default since M5 (§8.6); `walls` is kept as the containment test harness, `safe` is SAFE DESK (live since M6, §7.6) — chosen per heat on the setup screen |
 | `desk.edgeRestitution` | 0.35 | bounce off a desk edge |
 | `desk.edgeSpeedKeep` | 0.80 | speed kept after an edge impact |
 | `desk.minContactSpeed` | 0.35 m/s | below this an edge contact is a scrape, not an impact (§8.5) |
@@ -875,11 +930,15 @@ window resizing mid-race changes fairness — resizing during a race is blocked 
 | `camera.leaderHysteresis` | 0.12 m for 0.4 s | anti-thrash |
 | `rescue.speedMul` | 0.80 | speed kept after a desk-edge rescue |
 | `rescue.gripMul` | 0.70 | grip multiplier for 0.4 s after a rescue |
+| `rescue.gripTime` | 0.4 s | how long the rescue grip penalty lasts (§7.6) |
+| `rescue.inset` | 0.06 m | how far inside the crossed edge a rescued car is re-projected (§8.6) |
 | `race.laps` | 4 | 1 / 4 / 8 selectable (4 ≈ 60 s at the 15.5 m target; ≈ 40 s on the 9.7 m M2/M3 loop) |
 | `race.timeCap` | 120 s | beyond this, live cars are scored `DNF (time)` |
 | `race.checkpoints` | 4 | gates between the start/finish line and the lap count; each is slid onto straight road |
 | `race.gateHalfSpan` | 0.45 m | half-width a gate line wants from the centreline, clamped flush to the desk edge (§7.1) |
 | `race.flashTime` | 1.2 s | how long `MISSED GATE` / `WRONG WAY` stays on screen |
+| `race.countdownTime` | 3 s | §2 grid countdown `3…2…1`; the sim is not stepped at all until GO (live since M6) |
+| `race.goFlash` | 0.7 s | how long `GO` stays on screen; the heat starts under it (§2) |
 | `assist.gap` | 0.55 m | gap behind the leader that starts the assist |
 | `assist.ramp` | 0.90 m | gap at which the assist reaches full strength |
 | `assist.speedMul` | 1.15 | top-speed multiplier at full assist |
@@ -890,8 +949,17 @@ window resizing mid-race changes fairness — resizing during a race is blocked 
 | `assist.rampInTime` / `rampOutTime` | 0.4 / 0.6 s | assist ramp times (§5.5) |
 | `assist.frameKeep.behindMul` / `aheadMul` | 1.12 / 0.80 | bot anti-camera easing: pace-target multipliers for an off-frame bot behind / ahead of the camera leader (§9) |
 | `keyboard.attack/release` | 0.12 / 0.08 s | digital input smoothing |
-| `bot.lapTarget` | 15 s | tuning target |
-| `bot.aggression` | 0.35 | bump bias |
+| `gamepad.steerDeadzone` | 0.15 | left stick X below this reads as zero, so a resting or drift-worn pad idles (§3.2) |
+| `bots.paceScale` | 0.92 | bot base pace as a fraction of the corner-speed limit; ≈ 15 s laps on this desk (§9) |
+| `bots.lineOffset` / `bots.speedNoise` | ±0.05 m / ±3 % | the seeded persona spread: no two bots drive the same line at the same pace |
+| `bots.avoidGap` / `bots.avoidRange` | 0.16 m / 0.45 m | the awareness bubble: a rival this close to the bot's planned path is driven around on the clear side |
+| `bots.gapRespect` | 0.25 m | a rival this close ahead scales the bot's pace target down instead of being rammed |
+| `bots.ramBrakeClosing` | 0.3 m/s | closing speed on a blocking rival that forces a outright brake (pace scaling alone cannot kill speed already built up) |
+| `bots.shoveWatch` / `bots.shoveClosing` | 0.3 m / 0.25 m/s | a rival closing this fast from this far behind eases the bot's throttle before a corner exit |
+| `bots.aggression` | 0.35 | the seeded dice for "this bot presses rivals' flanks in corners" (§9); never drives into an open edge |
+| `bots.cornerCurvature` | 1.5 m⁻¹ | how tight the corner ahead must be for the flank bias to apply |
+| `bots.stuckTime` / `bots.offFrameStuckTime` / `bots.reverseTime` | 0.9 s / 0.4 s / 0.55 s | pinned at a standstill this long and the bot reverses out rather than grinding a prop forever — faster once it is already off frame, since a parked bot cannot ease itself back (§9) |
+| `bots.lapTarget` | 15 s | tuning target — the pace the §14 bot block is set to hit |
 
 **Not in `config.ts`**, on purpose: the render layer's art settings — the kerb band and chevron spacing
 (`render/kerbMesh.ts`), the scrub-mark and puff pools (`render/fx.ts`), the position-chip and off-frame-arrow sizes
@@ -907,14 +975,14 @@ not part of the tuning surface.
 | **M2** | Two keyboard players + leader camera | WASD vs arrows, camera follows the progress leader with back bias and hysteresis | ✅ verified — delivered early: centreline, arc-length progress, standings with gaps, and the out-of-view timer (no elimination yet) all run in M2 |
 | **M3** | Track logic | 4 checkpoints, checkpoint-gated laps, race length (laps × time cap), standings with time gaps | ✅ verified — 4 gates on straight road, clamped flush to the desk edge; 41 unit tests; 4-lap heats finish in ~30 s in the auto demo and a keyboard-driven car clears all four gates per lap (`tools/keysim-harness.js`) |
 | **M4** | Map props | Book ramps + jumps, ruler bridge, pen rails, eraser bumps, ink spill, solid obstacles — and the interior work that lengthens the lap from 9.7 m towards 15.5 m (§7.1) | ✅ verified — lap now **13.21 m** (four-lane serpentine, sharpest corner 2.94 m⁻¹), 69 unit tests, and a driven 4-lap heat on the furnished desk finishes in 36.2 s with 0 desk contacts, 0 prop hits and 8 jumps (`tools/heat-report.ts`). The polish pass is in too: kerb chevrons outside the tight corners, prop outlines and drag wear, car position chips, the standings' gate chip strip, scrub marks and puffs, off-frame arrows and the out-of-view vignette (§10, §12). Shortcuts exist as the two §7.3 lines rather than as extra roads — see §7.2 |
-| **M5** | Combat + elimination | Car↔car shoving with shove bonus, teeter/fall-off-table, out-of-view grace + arrows, catch-up assist, elimination in standings | ✅ verified — 103 unit tests, and `tools/combat-report.ts` measures each rule: shove at 1.8 m/s exits the victim at 1.94 m/s with the pusher following at 0.59 m/s (bonus on the shoved car only), 1.0 m/s is a plain bounce, 0.2 m/s separates without stunning; an edge shove eliminates 0.42 s after contact (`FELL OFF TABLE`, wreck snapped to the floor); an off-frame car is eliminated at the 3 s grace and the field freeze runs 0.3 s; assist engages at the 0.55 m gap and caps at +15 % top speed. A 4-lap bot heat on the lethal desk finishes 2/2 with 0 falls and 0 off-screen outs (`tools/heat-report.ts`). Off-frame arrows were already in from M4; assist chip and slipstream streak in the HUD/render |
-| **M6** | Game modes | Gamepad slots + hot-plug, bot slots, setup/pause/results screens, countdown, lap + desk-mode options, race-end rules and time cap | |
+| **M5** | Combat + elimination | Car↔car shoving with shove bonus, teeter/fall-off-table, out-of-view grace + arrows, catch-up assist, elimination in standings | ✅ verified — 123 unit tests, and `tools/combat-report.ts` measures each rule: shove at 1.8 m/s exits the victim at 1.94 m/s with the pusher following at 0.59 m/s (bonus on the shoved car only), 1.0 m/s is a plain bounce, 0.2 m/s separates without stunning; an edge shove eliminates 0.42 s after contact (`FELL OFF TABLE`, wreck snapped to the floor); an off-frame car is eliminated at the 3 s grace and the field freeze runs 0.3 s; assist engages at the 0.55 m gap and caps at +15 % top speed. A 4-lap bot heat on the lethal desk finishes 2/2 with 0 falls and 0 off-screen outs (`tools/heat-report.ts`). Off-frame arrows were already in from M4; assist chip and slipstream streak in the HUD/render |
+| **M6** | Game modes | Gamepad slots + hot-plug, bot slots, setup/pause/results screens, countdown, lap + desk-mode options, race-end rules and time cap | ✅ verified — 154 unit tests; `setup → countdown → racing → results` runs in the app state machine with fixed 4 slots (slot = car id; default P1 WASD + P2 arrows + two bot-filled; press-a-button pad claims open during setup and countdown, closed at GO; a pad dropped mid-heat swaps its slot to a bot, `pad lost → bot`); `tools/modes-report.ts` measures the modes: flat out, LETHAL eats 3 of 4 cars off the hairpins in 8.1 s and ends the heat by walkover, SAFE rescues 420 times with 0 falls and runs to the 120 s cap; a 12-lap heat scores all four `DNF (time)`; the last runner is declared winner the moment the field collapses to one car (25.0 s), while after a finish the remaining runners keep racing for their own positions; a clean 4-bot heat is identical in both modes — 4 finished in 41.9 s, 0 falls, 0 off-screen outs — and a per-mode ten-minute soak (5 heats × 2 modes) ends 0 falls / 0 rescues: the bots hold their line, the rescue rule exists for human mistakes |
 | **M7** | Feel pass | Audio, blob shadows, particles, liveries/markers, full tuning pass, 4-player stress test, perf pass | |
 
 ## 16. Verification
 
-- **Unit tests** (Vitest) on pure sim: 10 files, 123 tests — `car`, `track`, `props`, `visibility`, `racing`, `kerbs`,
-  `collision`, `fall`, `assist`, `camera`. Arc-length
+- **Unit tests** (Vitest) on pure sim: 15 files, 154 tests — `car`, `track`, `props`, `visibility`, `racing`, `kerbs`,
+  `collision`, `fall`, `assist`, `camera`, `countdown`, `safeDesk`, `bots`, `gamepad`, `slots`. Arc-length
   progress monotonicity; checkpoint/lap counting including reversed traversal and cut laps, and which gate a skipped lap
   actually missed (`car.missedGates`); SAT collision separation
   (no overlaps after resolution); out-of-view timer drain/recover/pause; **stationery line-up guards** (every blocking
@@ -937,7 +1005,16 @@ a target back so no side of the frame is void when `camera.frameOnDesk` is on, t
 the desk, the rig eases rather
 than teleports, **the frame never sits in the gap between a too-wide pack** (a 2.7 m split still holds a car, the aim holds a pack
 that fits the frame at its anchor, and it commits to one side of a pack it cannot hold instead of flickering), and
-`camera.mode 'leader'` still reproduces the M5 rule).
+`camera.mode 'leader'` still reproduces the M5 rule); **the countdown window** (`3…2…1…GO` in order, the hand-over to racing,
+reset for the next heat); **SAFE DESK rescues** (a hard crossing rescues and costs speed + grip without any stun, a slow lean on
+an edge is a clamp with no penalty, an airborne overshoot is dragged back over the desk — landing at desk height with the full
+cost, still flying if it is high — off-screen elimination runs identically in SAFE mode, and a 60 s 4-bot safe soak eliminates
+nobody); **bots** (a full 4-lap heat on the furnished lethal desk finishes with 0 falls and no bot outed by the camera, pace
+never exceeds the cap, a bot passes a stopped rival with **0 contacts**, and the anti-edge intent brakes and turns inward instead
+of accelerating into an open edge; bots are never assisted); **gamepad reads and hot-plug** (standard mapping plus the `A`/`B`/D-pad
+fallbacks and the steer deadzone, press-a-button claims the lowest open slot, a pad joining while claims are closed stays inert, a
+dropped pad is reported lost); **the M6 line-up** (four defaults, the keyboard conflict guard, and a pad claim that never steals a
+keyboard half).
 - **Determinism test**: same seed + same scripted intents → identical final state after 15 s.
 - **Sim lab** (`npm run lab -- tools/<name>.ts`, `tools/lab-loader.mjs`): TypeScript harnesses that drive the *real*
   sim from Node, so map and physics decisions are made on measurements instead of in the browser —
@@ -946,10 +1023,12 @@ that fits the frame at its anchor, and it commits to one side of a pack it canno
   (the lap as an arc map), `kerb-report.ts` (where the chevron kerbs land, and why a candidate was skipped),
   `circuit-lab.ts` (a candidate circuit before it is committed), `debug-drive.ts` (one car,
   contacts and falls named), `camera-report.ts` (where the frame sits over a heat, per camera mode: desk coverage, worst void,
-  target range, per-car time on frame).
-- **Planned for the milestones that own them**: safe-desk rescue keeping every car on the desk over a
-  10-minute lethal-vs-safe soak (M6). (The catch-up assist activation band and the support test at desk edges landed
-  with M5, covered by `tests/assist.test.ts` and `tests/fall.test.ts`.)
+  target range, per-car time on frame), `modes-report.ts` (the M6 modes measured: a clean 4-bot heat and a flat-out stress heat on
+  each desk mode, the time cap, the walkover, and a five-heat-per-mode soak).
+- **Delivered with M5/M6 and covered**: the catch-up assist activation band and the support test at desk edges
+  (`tests/assist.test.ts`, `tests/fall.test.ts`); the safe-desk rescue holding every car on the desk over a 10-minute
+  lethal-vs-safe soak (`tools/modes-report.ts`: 0 falls on either mode over five bot heats per desk, while the flat-out bench
+  falls 3 of 4 cars on lethal in 8.1 s against 420 rescues with 0 falls on safe) and `tests/safeDesk.test.ts`.
 - **Keyboard harness** (`tools/keysim-harness.js`, dev builds): steers a car with synthetic keydown/keyup events —
   the real `KeyboardHalf` path, not the bot driver — and records per-frame gate/lap state, so checkpoint placement is
   checked against a car driven on a normal line. A car that only the bot could score is a bug.
