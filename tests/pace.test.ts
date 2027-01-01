@@ -14,10 +14,14 @@ const HALF_PACE = { scale: 0.5 };
 const FLAT_OUT = { throttle: 1, brake: 0, steer: 0 };
 
 describe('the heat pace dial (§12)', () => {
-  it('defaults to the §14 car: a heat with no pace option runs top speed unchanged', () => {
+  it('the sim default is the §14 car, but the setup screen opens at half pace (§12)', () => {
+    // a heat built with no pace option (labs, unit harnesses) still runs the unchanged §14 car;
+    // what a player sees on RACE is `car.paceDefault` — 50 %, one slider drag from the full car
     expect(createSim(2, 1).speedScale).toBe(1);
-    expect(defaultSetupState().speedScale).toBe(1);
+    expect(defaultSetupState().speedScale).toBe(CFG.car.paceDefault);
+    expect(defaultSetupState().speedScale).toBeCloseTo(0.5, 6);
     expect(heatTopSpeed(createSim(2, 1))).toBeCloseTo(CFG.car.topSpeed, 6);
+    expect(heatTopSpeed(createSim(2, 1, undefined, { speedScale: defaultSetupState().speedScale }))).toBeCloseTo(CFG.car.topSpeed * 0.5, 6);
   });
 
   it('clamps to [car.paceMin, 1]: the slider cannot invent a faster car, nor a stopped one', () => {

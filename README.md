@@ -339,7 +339,7 @@ second road; that is a map change, so it is an open question (§19.2) rather tha
 ### M6 — game modes (measured headlessly with `tools/modes-report.ts`, flow verified in Chromium)
 
 - **The flow** (§2): boot → setup screen → `RACE` (or `Enter`) → grid countdown `3…2…1…GO` (3 s count + 0.7 s of GO, under
-  which the heat is already running). The setup screen's **pace slider** (`10 … 100 %` of `car.topSpeed`, default 100 %) is a heat
+  which the heat is already running). The setup screen's **pace slider** (`10 … 100 %` of `car.topSpeed`, opening at `car.paceDefault` = 50 %) is a heat
   option like laps and desk mode: `__desk.start({ speedScale: 0.5 })` and the slider both run the heat with top speed, throttle,
   braking and reverse at half, and the mode strip reads `pace 50 % (1.00 m/s)`. The countdown is wall-clock in the state machine and the sim is not stepped during it,
   so throttle is ignored until GO and no out-of-view clock can run. `Esc` opens the clickable pause menu mid-race

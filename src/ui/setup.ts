@@ -16,8 +16,8 @@ export interface SetupState {
   safeDesk: boolean;
   sound: boolean;
   /**
-   * The pace dial (§12): a fraction of `car.topSpeed`, `car.paceMin … 1`. 1 — the default, and the top of the slider —
-   * is the §14 car; less runs the same handling at a lower ceiling for players who find 2.00 m/s too quick.
+   * The pace dial (§12): a fraction of `car.topSpeed`, `car.paceMin … 1`. The slider tops out at 1 — the §14 car — and
+   * opens at `car.paceDefault` (50 %): the same handling at a lower ceiling, one drag from full speed.
    */
   speedScale: number;
 }
@@ -65,7 +65,7 @@ export function defaultSetupState(): SetupState {
     laps: CFG.race.laps,
     safeDesk: CFG.desk.edgeMode === 'safe',
     sound: true,
-    speedScale: 1, // the §14 car: the slider tops out at it, so a default heat is unchanged
+    speedScale: CFG.car.paceDefault, // the setup screen opens at half the §14 car — the friendliest playable default
   };
 }
 

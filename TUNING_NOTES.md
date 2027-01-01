@@ -2,6 +2,15 @@
 
 Changes to `src/config.ts` values, with the reason (GAME_SPEC §16). Newest milestone section first.
 
+## The pace dial now opens at 50 % (`car.paceDefault`, `src/ui/setup.ts`)
+
+**New `car.paceDefault: 0.5`** (§12/§14). After the slow-pace playtests it was clear 50 % is where the game should *start*:
+the setup screen's pace slider opens on the half car (1.00 m/s), and the §14 car stays one drag up at the slider's top.
+The sim-level default (`createSim` with no pace option) is deliberately **unchanged at 1**, so every lab report and unit
+harness keeps running the §14 car unless it asks otherwise; `__desk.start()` likewise stays explicit. Only
+`defaultSetupState()` moved — which is what a player pressing `RACE` gets. `tests/pace.test.ts` now guards both halves
+of that split.
+
 ## The lead car is guaranteed on frame (playtest fix, `src/render/cameraRig.ts`, `camera.leadHoldMargin`)
 
 **New `camera.leadHoldMargin: 0.05 m`** (§14). A slow-pace playtest saw the human lead car sit out of the viewport while
