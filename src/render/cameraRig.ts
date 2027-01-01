@@ -1,6 +1,6 @@
-import * as THREE from 'three';
+import type { OrthographicCamera } from 'three';
 import { CFG } from '../config';
-import { forwardOf } from '../sim/car';
+import { carCorners, forwardOf } from '../sim/car';
 import type { CarState } from '../sim/types';
 
 export interface Frame {
@@ -45,38 +45,301 @@ export interface CameraTarget {
   z: number;
 }
 
+/** A frame size only: what the rig needs in order to keep the visible rectangle on the desk. */
+export type FrameSize = { w: number; h: number };
+
+const DEG_TO_RAD = Math.PI / 180;
+const SIN_PITCH = Math.sin(CFG.camera.pitchDeg * DEG_TO_RAD);
+
+/**
+ * The pack's average ground position and velocity: the centrepoint the frame is held on (§5.2).
+ *
+ * Only cars still racing count. A finished car has left the contest and an eliminated one sits on the floor
+ * where it fell, so either one would pull the camera off the desk for the rest of the heat. Positions are the
+ * cars' (x, z) — a jumping car does not move the frame (§5.2).
+ */
+export function packOf(cars: CarState[]): (CameraTarget & { vx: number; vz: number }) | undefined {
+  const live = cars.filter((car) => car.state === 'live');
+  if (live.length === 0) return undefined;
+  let x = 0;
+  let z = 0;
+  let vx = 0;
+  let vz = 0;
+  for (const car of live) {
+    x += car.pos.x;
+    z += car.pos.z;
+    vx += car.vx;
+    vz += car.vz;
+  }
+  const n = live.length;
+  return { x: x / n, z: z / n, vx: vx / n, vz: vz / n };
+}
+
+/**
+ * Where the visible rectangle actually sits on the desk plane. The camera looks down at `pitchDeg` with yaw 0, so
+ * camera-space x is world x and camera-space y is world −z scaled by sin(pitch): the frame is `w` wide across the
+ * desk and `h / sin(pitch)` deep along it.
+ */
+export function frameFootprint(frame: FrameSize): { halfX: number; halfZ: number } {
+  return { halfX: frame.w / 2, halfZ: frame.h / 2 / SIN_PITCH };
+}
+
+/**
+ * Pull the target back inside the desk so the frame shows furniture rather than the void beside it (§5.1).
+ * `camera.deskVoidAllow` is how much of the frame may hang over an edge: 0 keeps the whole rectangle on the desk,
+ * which is what the game uses so a car near an edge still has that edge on screen.
+ */
+export function clampTargetToDesk(target: CameraTarget, frame: FrameSize): CameraTarget {
+  const { halfX, halfZ } = frameFootprint(frame);
+  return {
+    x: clampAxis(target.x, halfX, CFG.desk.halfX),
+    z: clampAxis(target.z, halfZ, CFG.desk.halfZ),
+  };
+}
+
+/** The target's range on one axis that keeps the frame inside the desk (§5.1). Unbounded when `camera.frameOnDesk` is off. */
+function deskLimit(frameHalf: number, deskHalf: number): number {
+  if (!CFG.camera.frameOnDesk) return Infinity;
+  return Math.max(0, deskHalf - frameHalf + CFG.camera.deskVoidAllow);
+}
+
+function clampAxis(value: number, frameHalf: number, deskHalf: number): number {
+  const limit = deskLimit(frameHalf, deskHalf);
+  return Math.max(-limit, Math.min(limit, value));
+}
+
+/**
+ * Where the target has to sit on one axis for one car to be inside the frame: the frame's edge has to reach the
+ * car's far corner and its near corner. Matches `carIsInFrame` (§5.3), including its forgiveness margin.
+ */
+function carInterval(corners: { x: number; z: number }[], axis: 'x' | 'z', frameHalf: number): { lo: number; hi: number; center: number } {
+  const at = (c: { x: number; z: number }): number => (axis === 'x' ? c.x : c.z);
+  let min = Infinity;
+  let max = -Infinity;
+  for (const corner of corners) {
+    min = Math.min(min, at(corner));
+    max = Math.max(max, at(corner));
+  }
+  const margin = CFG.visibility.frameMargin;
+  return { lo: max - frameHalf - margin, hi: min + frameHalf + margin, center: (min + max) / 2 };
+}
+
+/** The cars this target actually holds inside the frame. */
+function heldBy(target: number, intervals: CarInterval[]): CarInterval[] {
+  return intervals.filter((iv) => target >= iv.lo && target <= iv.hi);
+}
+
+/**
+ * Aim one axis at the pack, anchored on `base` (the centroid + travel bias) and never leaving the desk:
+ *
+ * 1. if every live car *can* be inside the frame at once, take the point nearest the anchor that does it;
+ * 2. if the pack is wider than the frame — two cars on opposite lanes of the serpentine are 2–3 m apart against a
+ *    1.8 m frame — the anchor alone would sit in the empty desk between them and put **both** out of vision. Then hold
+ *    as many cars as possible, prefer holding the front of the pack, and prefer **staying where the frame already is**:
+ *    two sides of a too-wide pack both hold one car, and picking whichever is nearest the centroid each step makes the
+ *    aim flip side to side, which the damped follow averages straight back into the empty middle.
+ */
+function aimAxis(
+  base: number,
+  current: number,
+  intervals: CarInterval[],
+  frameHalf: number,
+  deskHalf: number,
+): number {
+  const limit = deskLimit(frameHalf, deskHalf);
+  const near = (value: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, value));
+
+  const allLo = Math.max(Math.max(...intervals.map((iv) => iv.lo)), -limit);
+  const allHi = Math.min(Math.min(...intervals.map((iv) => iv.hi)), limit);
+  if (allLo <= allHi) return near(base, allLo, allHi);
+
+  // Candidate framings: the anchor, the nearest legal point for each car's hold band, each car's own centre, and the
+  // midpoint of every pair of car centres. The centres and midpoints matter: the nearest point of a hold band puts the
+  // held car **against the frame edge**, which is what a player reads as "the camera is off to one side".
+  const candidates = [
+    near(base, -limit, limit),
+    ...intervals.map((iv) => near(base, Math.max(iv.lo, -limit), Math.min(iv.hi, limit))),
+    ...intervals.map((iv) => near(iv.center, -limit, limit)),
+  ];
+  for (const a of intervals) {
+    for (const b of intervals) {
+      if (a === b) continue;
+      candidates.push(near((a.center + b.center) / 2, -limit, limit));
+    }
+  }
+
+  /**
+   * Holds the most cars; then holds the front of the pack; then **centres the cars it holds** (distance from the target to
+   * the midpoint of the held cars); then stays nearest where the frame already is, so a too-wide pack is committed to one
+   * side rather than flipping and being averaged back into the gap.
+   */
+  const score = (value: number): [number, number, number, number] => {
+    const held = heldBy(value, intervals);
+    const centre = held.length === 0 ? value : held.reduce((sum, iv) => sum + iv.center, 0) / held.length;
+    return [
+      held.length,
+      intervals.some((iv) => iv.front && value >= iv.lo && value <= iv.hi) ? 1 : 0,
+      Math.abs(value - centre),
+      Math.abs(value - current),
+    ];
+  };
+
+  let best = candidates[0]!;
+  let bestScore = score(best);
+  for (const candidate of candidates) {
+    const s = score(candidate);
+    if (better(s, bestScore)) {
+      best = candidate;
+      bestScore = s;
+    }
+  }
+  return best;
+
+  /** more cars held, then the front of the pack held, then the held cars better centred, then less movement */
+  function better(a: number[], b: number[]): boolean {
+    for (let i = 0; i < a.length; i++) {
+      const sign = i === 2 || i === 3 ? -1 : 1; // lower is better for the centring and movement terms
+      if (a[i]! * sign !== b[i]! * sign) return a[i]! * sign > b[i]! * sign;
+    }
+    return false;
+  }
+}
+
+/** One car's band of camera targets that keep it inside the frame on one axis, and the car's own centre. */
+interface CarInterval {
+  lo: number;
+  hi: number;
+  center: number;
+  /** the interval belonging to the front of the pack, which the frame prefers to hold when it cannot hold everything */
+  front: boolean;
+}
+
+/** The centroid anchor, adjusted so the frame actually holds the cars it is aimed at (§5.2). */
+export function aimAtPack(
+  anchor: CameraTarget,
+  current: CameraTarget,
+  cars: CarState[],
+  frame: FrameSize,
+): CameraTarget {
+  const live = cars.filter((car) => car.state === 'live');
+  if (live.length === 0) return clampTargetToDesk(anchor, frame);
+  const { halfX, halfZ } = frameFootprint(frame);
+  let front = live[0]!;
+  for (const car of live) if (car.progress > front.progress) front = car;
+  const spans = live.map((car) => {
+    const corners = carCorners(car);
+    const isFront = car.id === front.id;
+    return {
+      x: { ...carInterval(corners, 'x', halfX), front: isFront },
+      z: { ...carInterval(corners, 'z', halfZ), front: isFront },
+    };
+  });
+  return {
+    x: aimAxis(anchor.x, current.x, spans.map((s) => s.x), halfX, CFG.desk.halfX),
+    z: aimAxis(anchor.z, current.z, spans.map((s) => s.z), halfZ, CFG.desk.halfZ),
+  };
+}
+
 export class CameraRig {
   private target: CameraTarget = { x: 0, z: 0 };
   private primed = false;
+  /** the frame the rig last saw, so a reset can clamp to the desk before the first update does */
+  private lastFrame: FrameSize = { w: CFG.camera.frameW, h: CFG.camera.frameH };
 
-  /** Follow rule (§5.2): leader position + back bias + clamped lookahead, smoothly damped. */
-  update(leader: CarState | undefined, dt: number): CameraTarget {
-    const cam = CFG.camera;
-    if (leader) {
-      const fwd = forwardOf(leader.heading);
-      let desiredX = leader.pos.x - fwd.x * cam.backBias;
-      let desiredZ = leader.pos.z - fwd.z * cam.backBias;
+  /**
+   * Follow rule (§5.2).
+   *
+   * `camera.mode = 'centroid'` (the current game) holds the frame on the average centrepoint of the cars still
+   * racing, biased along the pack's travel. `camera.mode = 'leader'` is the M5 rule — leader + back bias +
+   * lookahead — kept so the two framings can be raced against each other.
+   */
+  update(
+    cars: CarState[],
+    leader: CarState | undefined,
+    frame: FrameSize,
+    dt: number,
+  ): CameraTarget {
+    this.lastFrame = frame;
+    const desired = this.desired(cars, leader);
+    if (!desired) return { x: this.target.x, z: this.target.z };
 
-      const lookTime = Math.min(cam.lookaheadMax, Math.hypot(leader.vx, leader.vz) * cam.lookaheadTime);
-      const speed = Math.hypot(leader.vx, leader.vz);
-      if (speed > 1e-4) {
-        const scale = lookTime / speed;
-        desiredX += leader.vx * scale;
-        desiredZ += leader.vz * scale;
+    if (!this.primed) {
+      this.target = desired;
+      this.primed = true;
+    } else {
+      // Critically damped follow, no teleporting. The follow runs faster in the two states where sitting still is the
+      // problem: the frame holds nobody, or it has drifted further from the pack's centrepoint than
+      // `camera.centreTolerance` — a pack strung out across the serpentine changes shape faster than ω = 7 /s crosses
+      // the desk, and a camera that lags that badly reads as "the viewport is off to one side".
+      const cam = CFG.camera;
+      let urgent = false;
+      if (cam.mode === 'centroid') {
+        const pack = packOf(cars);
+        urgent =
+          !this.holdsAnyLiveCar(cars, frame) ||
+          (pack !== undefined && Math.hypot(this.target.x - pack.x, this.target.z - pack.z) > cam.centreTolerance);
       }
-
-      if (!this.primed) {
-        this.target.x = desiredX;
-        this.target.z = desiredZ;
-        this.primed = true;
-      } else {
-        // critically damped follow, no teleporting
-        const k = 1 - Math.exp(-cam.followOmega * dt);
-        this.target.x += (desiredX - this.target.x) * k;
-        this.target.z += (desiredZ - this.target.z) * k;
-      }
+      const omega = cam.followOmega * (urgent ? cam.emptyFrameUrgency : 1);
+      const k = 1 - Math.exp(-omega * dt);
+      this.target.x += (desired.x - this.target.x) * k;
+      this.target.z += (desired.z - this.target.z) * k;
     }
     return { x: this.target.x, z: this.target.z };
+  }
+
+  /** Is any car still racing fully inside the frame the rig is presenting right now? (§5.3) */
+  private holdsAnyLiveCar(cars: CarState[], frame: FrameSize): boolean {
+    const { halfX, halfZ } = frameFootprint(frame);
+    for (const car of cars) {
+      if (car.state !== 'live') continue;
+      const corners = carCorners(car);
+      const x = carInterval(corners, 'x', halfX);
+      const z = carInterval(corners, 'z', halfZ);
+      if (this.target.x >= x.lo && this.target.x <= x.hi && this.target.z >= z.lo && this.target.z <= z.hi) return true;
+    }
+    return false;
+  }
+
+  /** The un-smoothed point the rig is aiming at, clamped onto the desk. */
+  private desired(cars: CarState[], leader: CarState | undefined): CameraTarget | undefined {
+    const cam = CFG.camera;
+    if (cam.mode === 'leader') {
+      const car = leader ?? cars.find((c) => c.state === 'live');
+      if (!car) return undefined;
+      const fwd = forwardOf(car.heading);
+      let x = car.pos.x - fwd.x * cam.backBias;
+      let z = car.pos.z - fwd.z * cam.backBias;
+      const speed = Math.hypot(car.vx, car.vz);
+      if (speed > 1e-4) {
+        const scale = Math.min(cam.lookaheadMax, speed * cam.lookaheadTime) / speed;
+        x += car.vx * scale;
+        z += car.vz * scale;
+      }
+      return clampTargetToDesk({ x, z }, this.lastFrame);
+    }
+
+    const pack = packOf(cars);
+    if (!pack) {
+      // nobody is racing: frame whatever is left on the desk rather than the void
+      if (!leader) return undefined;
+      return clampTargetToDesk({ x: leader.pos.x, z: leader.pos.z }, this.lastFrame);
+    }
+
+    // The pack has no single heading — the cars point different ways — so its travel direction is its average
+    // velocity: the frame sits `backBias` behind that and reaches `lookahead` ahead of it, exactly as the leader
+    // rule did, so a moving pack is framed where it is going rather than where it was.
+    let x = pack.x;
+    let z = pack.z;
+    const speed = Math.hypot(pack.vx, pack.vz);
+    if (speed > 1e-4) {
+      const reach = Math.min(cam.lookaheadMax, speed * cam.lookaheadTime) - cam.backBias;
+      x += (pack.vx / speed) * reach;
+      z += (pack.vz / speed) * reach;
+    }
+    // the centroid is the anchor, not a fixed answer: two cars on opposite lanes are ~2 m apart against a 1.8 m
+    // frame, and the average of them is the empty desk between them. `aimAtPack` moves the frame the least distance
+    // that still holds the cars it is aimed at.
+    return aimAtPack({ x, z }, this.target, cars, this.lastFrame);
   }
 
   /** The target the camera is currently at, used as the input for the out-of-view rule (§5.3). */
@@ -85,24 +348,20 @@ export class CameraRig {
   }
 
   reset(x: number, z: number): void {
-    this.target.x = x;
-    this.target.z = z;
+    const clamped = clampTargetToDesk({ x, z }, this.lastFrame);
+    this.target.x = clamped.x;
+    this.target.z = clamped.z;
     this.primed = true;
   }
 
   /** Before the race starts the camera frames the whole pack, not a leader (§5.2). */
   resetToPack(cars: CarState[]): void {
-    if (cars.length === 0) {
+    const pack = packOf(cars);
+    if (!pack) {
       this.primed = false;
       return;
     }
-    let sumX = 0;
-    let sumZ = 0;
-    for (const car of cars) {
-      sumX += car.pos.x;
-      sumZ += car.pos.z;
-    }
-    this.reset(sumX / cars.length, sumZ / cars.length);
+    this.reset(pack.x, pack.z);
   }
 }
 
@@ -111,12 +370,12 @@ export class CameraRig {
  * rotates. Frustum height in camera space maps to `h / sin(pitch)` of desk depth.
  */
 export function applyCamera(
-  camera: THREE.OrthographicCamera,
+  camera: OrthographicCamera,
   frame: Frame,
   target: CameraTarget,
 ): void {
   const cam = CFG.camera;
-  const pitch = THREE.MathUtils.degToRad(cam.pitchDeg);
+  const pitch = cam.pitchDeg * DEG_TO_RAD;
 
   camera.left = -frame.w / 2;
   camera.right = frame.w / 2;

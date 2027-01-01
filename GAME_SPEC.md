@@ -152,6 +152,47 @@ The camera is the primary game mechanic, so its rules are precise.
 - Small camera **shake/lean** is allowed as a screen-space post offset for landings and big hits, but the
   off-screen test always uses the *true* target, never the shaken one.
 
+**As implemented (`camera.mode`, live since the M5 playtest).** The frame is now held on the **pack centroid**: the
+average ground position of the cars *still racing* (finished and eliminated cars are excluded — a wreck sits on the floor
+where it fell and would drag the camera off the desk for the rest of the heat), biased along the pack's **average
+velocity** rather than a heading, since the cars point different ways: `backBias` behind that travel, `lookahead` ahead of
+it. That centroid is an **anchor**, then three things act on it (`render/cameraRig.ts` `aimAtPack`):
+
+1. **The cars are the rule, not the desk** (`camera.frameOnDesk: false`, live): the target is whatever holds the pack, and it may
+   hang over a desk edge to do it. The frame footprint is still `w` across the desk and `h / sin(pitch)` deep along it, and the limit is
+   still implemented — `camera.frameOnDesk = true` pulls the target back inside `desk.halfX − w/2` and `desk.halfZ − h/(2 sin pitch)`,
+   which is the comparison mode (§15 playtest notes) rather than the shipped framing.
+2. **Hold the pack, and centre what it holds**: for each live car, the band of targets that puts that car's whole quad inside the frame is computed
+   (the same corners and forgiveness margin `carIsInFrame` uses, §5.3). If the intersection of those bands is reachable,
+   take the point in it nearest the anchor. If it is not — two cars on opposite lanes of the serpentine are 2–3 m apart
+   against a 1.81 m frame, so their average *is* the empty desk between them — score the candidate framings by **holds the most cars, then holds
+   the front of the pack, then centres the cars it holds, then moves least** (candidates: the anchor, each car's hold band, each car's own centre, every
+   pair midpoint). Two details matter, both found in playtests: taking the *nearest legal point* parks the held car **against the frame edge**, which is
+   exactly what reads as "the camera is off to one side", and re-picking whichever side is nearest the centroid each step flips the aim side to side,
+   which the damped follow averages straight back into the gap.
+3. **Urgency while off-centre**: while the frame holds no live car, or has drifted more than `camera.centreTolerance` (0.3 m) from the pack's
+   centrepoint, the follow runs at `followOmega × emptyFrameUrgency` (7 × 3 /s). A pack strung out across the serpentine changes shape faster than
+   ω = 7 /s crosses the desk, and a camera lagging that badly looks like a camera pointed at the wrong place.
+
+The centroid is still the objective; the hold and the urgency only ever pull it as far as holding the cars requires. **Centring the desk is not part of
+the contract.** Where the two cannot both be satisfied — the grid sits 0.25 m from the desk's left edge (x = −1.55 against the edge at −1.80) while the
+frame is 1.7–1.9 m across, so a frame centred on the grid necessarily shows ~0.6 m of void on the left — the frame stays centred on the cars and the void
+is accepted (`tools/camera-report.ts` grid case: target = pack centre exactly, both cars at screen fraction ±0.10, 0.57 m of void at the left frame edge).
+
+Why: on the left link (x = −1.55 against the desk edge at −1.80) the leader + back-bias target landed near x = −1.75, so
+the frame reached x = −2.8 and up to **54 % of the screen was void beside the desk** at every start and every
+start/finish pass (`tools/camera-report.ts`, 2-car bot heat at 16:9):
+
+| framing | frame on the desk | worst frame | target x range |
+|---|---|---|---|
+| centroid, clamped (`camera.mode 'centroid'`, live) | **100 %** | 0 % void | −0.90 … +0.89 m |
+| centroid, clamp off (`deskVoidAllow 1`) | 78 % | 47 % void | −1.65 … +1.49 m |
+| leader, clamp off (the M5 framing) | 74 % | 54 % void | −1.70 … +1.50 m |
+
+`camera.mode = 'leader'` keeps the original rule reachable for A/B testing. The leader is still what the standings gaps,
+the catch-up assist (§5.5) and bot frame-keeping (§9) are measured against, and the hysteresis leader still drives the
+field freeze (§5.4a); only *what the frame is aimed at* changed. Guarded by `tests/camera.test.ts`.
+
 ### 5.3 What "off screen" means
 A car is out of frame when **its full bounding quad projects outside the ortho frame** (not just its
 centre). Tests use the car's four body corners in camera NDC space, plus a 0.02 m forgiveness margin so a
@@ -160,6 +201,11 @@ mirror clipping the frame edge is not fatal.
 Because the frame is 1.02 m tall on screen and the back bias adds 0.20 m, a trailing car is out of frame
 once it is roughly **0.70–0.75 m (about 6–7 car lengths) behind the leader** along the receding axis. That
 gap, plus the 3 s grace, is the tension of the game: you must stay close enough to the leader to survive.
+
+**Under the centroid framing (§5.2) the same test measures a different thing:** the frame is centred on the pack, so a car
+goes out when it strays ~0.7–0.75 m from the *middle of the pack* along the receding axis — which can catch a leader who
+has run clear of the pack just as easily as a trailer. The margin, the drain/recover rates and the grace are unchanged; the
+elimination zone moved with the camera, which is the intended trade for keeping the desk on screen.
 
 ### 5.4 Out-of-view grace timer
 Per live car, `oov ∈ [0, 3.0]`:
@@ -672,7 +718,8 @@ Volume master + mute in the setup screen. No music in v1.
 ## 12. UI and HUD
 
 HUD is a **DOM overlay** on top of the canvas (crisp text, easy layout), with the WebGL canvas filling the
-window.
+window. The canvas's CSS box has to equal the window (`setSize(w, h)` with Three's `updateStyle` on): with the CSS size unset the element displays at its
+device-pixel buffer size, and on a scaled display the layout crops the frame, which reads as an off-centre camera (§15 playtest notes).
 
 **Setup screen**: title, four slot cards (colour, current source: `Keyboard A` / `Keyboard B` / `Pad 1` /
 `Bot` / `Empty — press a button on a pad`), lap-count selector (1 / 4 / 8; 4 is the ~60 s default), desk-edge
@@ -740,7 +787,7 @@ src/
     rng.ts                seeded mulberry32
   render/
     renderer.ts           WebGL renderer, ortho camera, resize/frame contract
-    cameraRig.ts          follow rule, back bias, lookahead, hysteresis, shake
+    cameraRig.ts          follow rule (leader / pack centroid), back bias, lookahead, desk clamp, shake
     deskMesh.ts           desk, edge chamfer, void
     trackMesh.ts          tape, kerbs, CP gates, start/finish
     propMesh.ts           props from PropDef
@@ -810,6 +857,11 @@ window resizing mid-race changes fairness — resizing during a race is blocked 
 | `oov.recover` | 2.00 /s | recovery while in frame |
 | `oov.warnAt` | 0.15 s | warning threshold |
 | `oov.pauseOnEvent` | 0.30 s | timer freeze on leader change/airborne/elimination |
+| `camera.mode` | `centroid` | what the frame is held on: the pack centroid (live) or the M5 leader rule (§5.2) |
+| `camera.frameOnDesk` | `false` | whether the frame is forbidden from hanging off the desk. Off: the cars decide where the frame sits (§5.2) |
+| `camera.deskVoidAllow` | 0 m | when `frameOnDesk` is on: how much of the frame may still hang past a desk edge (§5.1) |
+| `camera.emptyFrameUrgency` | 3× | how much faster the follow runs while the frame holds no live car, or is off the pack centre (§5.2) |
+| `camera.centreTolerance` | 0.30 m | how far the frame may drift from the pack centrepoint before the follow is urged back (§5.2) |
 | `camera.frameW/frameH` | 1.80 / 1.02 m | fixed ortho frame |
 | `camera.pitch` | 52° | view angle |
 | `camera.backBias` | 0.20 m | extra room behind the leader |
@@ -856,8 +908,8 @@ not part of the tuning surface.
 
 ## 16. Verification
 
-- **Unit tests** (Vitest) on pure sim: 9 files, 103 tests — `car`, `track`, `props`, `visibility`, `racing`, `kerbs`,
-  `collision`, `fall`, `assist`. Arc-length
+- **Unit tests** (Vitest) on pure sim: 10 files, 123 tests — `car`, `track`, `props`, `visibility`, `racing`, `kerbs`,
+  `collision`, `fall`, `assist`, `camera`. Arc-length
   progress monotonicity; checkpoint/lap counting including reversed traversal and cut laps, and which gate a skipped lap
   actually missed (`car.missedGates`); SAT collision separation
   (no overlaps after resolution); out-of-view timer drain/recover/pause; **stationery line-up guards** (every blocking
@@ -872,7 +924,15 @@ not part of the tuning surface.
   tumble, elimination at `fall.eliminateY` with the wreck snapped to the floor, jumps past an edge land on nothing);
   **out-of-view elimination** (grace expiry with reason `offscreen`, recovery in time keeps a car racing, finished cars
   immune, the field freeze after an out); **catch-up assist** (trigger 0.55 m / hold 0.45–0.55 m / release bands, ramp
-  in 0.4 s out 0.6 s, +15 % speed cap, steering authority provably untouched, leader and bots never assisted).
+  in 0.4 s out 0.6 s, +15 % speed cap, steering authority provably untouched, leader and bots never assisted);
+**the camera rig** (pack centroid averages live cars only and ignores finished cars and wrecks, airborne cars do not
+shift the frame, the frame footprint is `w × h / sin(pitch)` and fits the desk at every aspect the contract allows, the
+shipped config runs with the desk-edge limit **off** so the frame follows the pack past a desk edge, while the optional limit pulls
+a target back so no side of the frame is void when `camera.frameOnDesk` is on, the grid pack stays inside the frame and the grid aim sits exactly on the pack centrepoint even though that shows void beside
+the desk, the rig eases rather
+than teleports, **the frame never sits in the gap between a too-wide pack** (a 2.7 m split still holds a car, the aim holds a pack
+that fits the frame at its anchor, and it commits to one side of a pack it cannot hold instead of flickering), and
+`camera.mode 'leader'` still reproduces the M5 rule).
 - **Determinism test**: same seed + same scripted intents → identical final state after 15 s.
 - **Sim lab** (`npm run lab -- tools/<name>.ts`, `tools/lab-loader.mjs`): TypeScript harnesses that drive the *real*
   sim from Node, so map and physics decisions are made on measurements instead of in the browser —
@@ -880,7 +940,8 @@ not part of the tuning surface.
   edge shove, grace expiry, assist ramps and effect, a whole bot heat on the lethal desk), `layout-check.ts` (props vs lane, gate lines, grid), `lanes-report.ts`
   (the lap as an arc map), `kerb-report.ts` (where the chevron kerbs land, and why a candidate was skipped),
   `circuit-lab.ts` (a candidate circuit before it is committed), `debug-drive.ts` (one car,
-  contacts and falls named).
+  contacts and falls named), `camera-report.ts` (where the frame sits over a heat, per camera mode: desk coverage, worst void,
+  target range, per-car time on frame).
 - **Planned for the milestones that own them**: safe-desk rescue keeping every car on the desk over a
   10-minute lethal-vs-safe soak (M6). (The catch-up assist activation band and the support test at desk edges landed
   with M5, covered by `tests/assist.test.ts` and `tests/fall.test.ts`.)

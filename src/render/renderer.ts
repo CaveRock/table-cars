@@ -24,7 +24,10 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     frame = computeFrame(width / height);
     applyCamera(camera, frame, { x: 0, z: 0 });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    renderer.setSize(width, height, false);
+    // updateStyle must stay on: with the CSS size left unset the canvas displays at its *buffer* size
+    // (window × devicePixelRatio), so on a 1.5× display the frame is 1.5× the window and the layout crops it — the viewport
+    // then shows the frame's left edge (void beside the desk) with the right side cut off, which reads as "the camera is off centre".
+    renderer.setSize(width, height);
     return frame;
   };
 

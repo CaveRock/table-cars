@@ -61,6 +61,23 @@ export const CFG = {
   },
 
   camera: {
+    /**
+     * What the frame is held on (§5.2).
+     * 'centroid' — the average centrepoint of the cars still racing, biased along the pack's travel, then adjusted so the
+     *              frame actually holds those cars. This is what the game runs: the pack sits in the middle of the frame.
+     * 'leader'   — the M5 rule, `leader + backBias + lookahead`, kept so the two framings can be raced against
+     *              each other (`README > Camera contract`).
+     */
+    mode: 'centroid' as 'centroid' | 'leader',
+    /**
+     * Whether the frame is forbidden from hanging off the desk (§5.1). Off is the live setting: the cars, not the desk,
+     * decide where the frame sits, and the follow rule never has to fight an edge limit. With it on, the target is pulled
+     * back so the frame rectangle stays over the furniture — which is what removed the black band in playtest fix 1, and
+     * what held the frame in the middle of a pack too wide to frame in playtest fix 2.
+     */
+    frameOnDesk: false,
+    /** when `frameOnDesk` is on: how much of the frame may still hang past a desk edge. 0 = never */
+    deskVoidAllow: 0,
     frameW: 1.8,
     frameH: 1.02,
     frameWMin: 1.7,
@@ -72,6 +89,10 @@ export const CFG = {
     lookaheadTime: 0.35,
     lookaheadMax: 0.25,
     followOmega: 7,
+    /** how much faster the follow runs while the frame holds nobody racing, or has drifted this far off the pack centre (§5.2) */
+    emptyFrameUrgency: 3,
+    /** how far the frame may drift from the pack's centrepoint before the follow is urged back toward it (§5.2), metres */
+    centreTolerance: 0.3,
     leaderHysteresisGap: 0.12,
     leaderHysteresisTime: 0.4,
   },

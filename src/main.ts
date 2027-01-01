@@ -1,6 +1,6 @@
 import { CFG } from './config';
 import { createInputBus, M2_SLOTS } from './input/slots';
-import { applyCamera, CameraRig } from './render/cameraRig';
+import { applyCamera, CameraRig, packOf } from './render/cameraRig';
 import { createCarVisual, updateCarVisual, type CarVisual } from './render/carMesh';
 import { createDeskFx } from './render/fx';
 import { createFrameMarkers } from './render/frameMarkers';
@@ -171,6 +171,8 @@ declare global {
     __desk?: {
       readonly sim: SimState;
       park(x: number, z: number, headingDeg: number): void;
+      /** where the frame is sitting right now, and where the cars' average centrepoint is */
+      camera(): { targetX: number; targetZ: number; packX: number; packZ: number; w: number; h: number };
     };
   }
 }
@@ -197,6 +199,19 @@ if (import.meta.env.DEV) {
       }
       const fwd = { x: Math.sin(heading), z: -Math.cos(heading) };
       rig.reset(x - fwd.x * CFG.camera.backBias, z - fwd.z * CFG.camera.backBias);
+    },
+    /** Framing read-out: is the frame sitting on the pack, or has it drifted off to one side? */
+    camera() {
+      const target = rig.current();
+      const pack = packOf(sim.cars);
+      return {
+        targetX: target.x,
+        targetZ: target.z,
+        packX: pack?.x ?? Number.NaN,
+        packZ: pack?.z ?? Number.NaN,
+        w: stage.frame.w,
+        h: stage.frame.h,
+      };
     },
   };
 }
@@ -257,9 +272,9 @@ function frame(now: number): void {
   // marks and puffs age with real time, and freeze with the race
   fx.update(sim.cars, paused ? 0 : raw);
 
-  // the camera follows the leader (§5.2); with no live car it frames the pack
+  // the frame is held on the pack centroid (§5.2); the hysteresis leader still drives the gaps, the assist and the bots
   const leader = leaderOf(sim);
-  const target = rig.update(leader ?? sim.cars[0], raw);
+  const target = rig.update(sim.cars, leader, stage.frame, raw);
   applyCamera(stage.camera, stage.frame, target);
   // off-frame arrows are pinned to the frame the player is looking at, so they have to be placed after the camera moves
   markers.update(sim.cars, stage.camera, paused ? 0 : raw);

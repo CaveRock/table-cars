@@ -21,6 +21,7 @@ npm run lab -- tools/track-report.ts    # circuit length, sharpest corners, wher
 npm run lab -- tools/heat-report.ts     # a full heat, bare desk vs furnished desk
 npm run lab -- tools/combat-report.ts   # the M5 rules measured: shoves, edge falls, grace expiry, assist
 npm run lab -- tools/kerb-report.ts     # where the chevron kerbs sit: lanes, props, desk edge
+npm run lab -- tools/camera-report.ts   # where the frame sits during a heat: desk coverage, void, target range
 ```
 
 `npm run lab -- tools/<name>.ts` runs a TypeScript tool against the real sim (Node type-stripping plus a tiny
@@ -69,12 +70,13 @@ src/render/                 renderer + frame contract, camera rig, desk, circuit
 src/input/keyboard.ts       keyboard halves A (WASD) / B (arrows) / C (IJKL) with input smoothing
 src/input/slots.ts          which half feeds which car (M2_SLOTS)
 src/ui/hud.ts               DOM standings, telemetry, MISSED GATE / WRONG WAY, results panel
-tests/                      car + track + props + visibility + racing + kerbs + collision + fall + assist unit tests
+tests/                      car + track + props + visibility + racing + kerbs + collision + fall + assist + camera unit tests
 tools/track-report.ts       circuit geometry report used while tuning the loop
 tools/circuit-lab.ts        measures a candidate circuit before it is committed to `track.ts`
 tools/layout-check.ts       does the stationery fit the road: off-desk props, props in the lane, props in a gate line
 tools/kerb-report.ts        where the chevron kerbs land: clusters per corner, and how close each one comes to a lane or the desk edge
 tools/lanes-report.ts       the lap as an arc map: where every metre of it sits, which is what props and gates are authored against
+tools/camera-report.ts      where the frame sits during a driven heat: desk coverage, void, target range, per-car time on frame
 tools/heat-report.ts        a whole heat, bare desk vs furnished desk, driven by the real sim, with combat counters
 tools/combat-report.ts      the M5 rules measured: shove thresholds, an edge shove kill, grace expiry, assist ramps, a demo heat on the lethal desk
 tools/debug-drive.ts        one-car trace with prop contacts, teeters and eliminations named, for when a corner goes wrong
@@ -108,8 +110,64 @@ Orthographic, pitch fixed at 52°, yaw locked to the desk, fixed zoom. Visible r
 A window narrower than ~1.4:1 cannot satisfy both limits; the height cap wins and the HUD shows
 `⚠ frame clamped by window aspect` so the frame is never silently off-contract.
 
+**What the frame is held on** (`camera.mode`, §5.2): `centroid` — the average centrepoint of the cars *still racing*,
+biased along the pack's travel (back bias behind, lookahead ahead of that travel), and then **adjusted so the frame actually
+holds the cars it is aimed at, and centres the ones it holds**: if every live car can be inside the frame at once it takes the point
+nearest that anchor which does it; if the pack is wider than the frame (two cars on opposite lanes of the serpentine are 2–3 m apart
+against a 1.81 m frame) it scores the candidate framings by *holds the most cars → holds the front of the pack → centres the cars it
+holds → moves least*. While the frame holds nobody, or has drifted more than `camera.centreTolerance` (0.30 m) off the pack centre, the
+follow runs `camera.emptyFrameUrgency` (3×) faster so it catches the pack instead of lagging behind it.
+
+**Centring the desk is not part of the contract.** At the start line the two are geometrically incompatible — the grid is 0.25 m from the desk's left edge
+(x = −1.55 against the edge at −1.80) while the frame is 1.7–1.9 m across — so the frame stays centred on the cars and the void at the left frame edge is accepted
+(0.57 m at 16:9; both cars sit at screen fraction ±0.10 of the frame).
+
+**The cars are the rule, the desk edge is not** (`camera.frameOnDesk: false`): the frame follows the pack even when that means
+part of it hangs past a desk edge into the void. The desk-bound variant is kept for comparison (`camera.frameOnDesk = true`,
+optionally with `camera.deskVoidAllow` metres of overhang) — it is what removed the black band in the first playtest fix, and what
+then held the frame in the middle of a pack too wide to frame in the second. The M5 leader-follow rule is the other switch
+(`camera.mode = 'leader'`).
+
+Three playtests, three findings, all measured headlessly with `npm run lab -- tools/camera-report.ts` (2 cars, 16:9;
+"no frame-keeping" is the human case — a centreline drive with a wide pace spread):
+
+| framing | frame filled by desk | frames with **no** car on frame | car 0 / car 1 on frame | target off the pack centre (mean / worst) |
+|---|---|---|---|---|
+| centroid, pack aim + centring, **no desk limit (live)** | 80 % | **0 %** | 99.2 % / 74.6 % | 0.31 / 1.21 m |
+| centroid, pack aim + centring, desk limit on | 100 % | 0 % | 100 % / 75.0 % | 0.38 / 1.18 m |
+| centroid, pack aim, no centring term | 85 % | 0.16 % | 90.4 % / 83.7 % | — |
+| centroid, bare (no pack aim), desk limit on | 100 % | 10.8 % | 69.8 % / 81.7 % | — |
+| leader, back bias, desk limit on (the M5 rule) | 100 % | 0 % | 100 % / 65.8 % | 0.45 / 0.83 m |
+
+- **The black band** came from the leader rule: on the left link (x = −1.55, desk edge −1.80) the target lands near x = −1.75, so a
+  1.81 m frame reached x = −2.8 and a metre of void filled the left of the screen at every start and every start/finish pass.
+  Framing the pack instead of the leader removes it for free.
+- **Both cars out while both were on the track** came from the centroid itself: two cars 2.8 m apart average to the empty desk
+  between them, and the frame sat there 10.8 % of the heat. The pack aim is the fix.
+- **The desk limit was the last thing fighting the aim** — it pinned the target at the desk edge when the aim wanted to follow the
+  pack past it — so it is off (`camera.frameOnDesk: false`). It costs 20 % of the heat having some void at a frame edge, and buys
+  a frame that is never pinned away from the cars. Void beside the desk is now expected at the desk ends and while the follow
+  catches up with a spreading pack.
+- **"Not centred" was the aim parking the held car against the frame edge**: the cheapest legal target for a car holds it just inside
+  the frame, so the car you can see sits at the edge and the empty half of the frame is on the other side. Aiming at the *centre* of
+  the cars it holds (and urging the follow back whenever it drifts more than `centreTolerance` off the pack centre) put the frame back on
+  the pack: 99 % of car 0's live time on frame, and in the browser the target sat 0.08–0.19 m from the cars' average centrepoint at every sample.
+- **At the start line, centring the cars and centring the desk are not the same point, and the spec centres the cars.** The grid sits 0.25 m from the desk's left edge
+  (x = −1.55 against the edge at −1.80) and the frame is 1.7–1.9 m across, so a frame centred on the grid shows 0.57 m of void at the left frame edge; centring the
+  desk instead would push the cars to −0.73 / −0.53 of the frame width, which is the worse failure. `tools/camera-report.ts` prints the grid case: target exactly on
+  the pack centrepoint (aim off-centre 0.00 m), both cars at screen fraction ±0.10, and that 0.57 m of void accepted.
+
+Dev builds can check the framing directly: `__desk.camera()` returns the current target, the live cars' average centrepoint and the frame size.
+
+One caveat found the hard way: the canvas's CSS box must equal the window (`setSize(w, h)` with Three's `updateStyle` on). With the CSS size unset the canvas
+displays at its device-pixel buffer size — 1924 × 1242 in a 1283 × 828 window at dpr 1.5 — and the layout crops a third of the frame off the right, which looks
+exactly like an off-centre camera.
+
+Elimination is unchanged: the out-of-view test still runs against the live camera frame (§5.3), so what the fixed zoom
+now punishes is a car that strays far from the *middle* of the pack — which can be the leader as easily as the trailer.
+
 The camera keeps its own hysteresis leader; the standings are ordered by lap progress. Those can be different cars,
-and the HUD gaps are measured against the top of the standings (§5.2, §6.2).
+and the HUD gaps, the catch-up assist and bot frame-keeping are all still measured against the leader (§5.2, §5.5, §6.2, §9).
 
 ## Circuit (measured, M4)
 

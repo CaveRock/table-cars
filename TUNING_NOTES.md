@@ -2,6 +2,119 @@
 
 Changes to `src/config.ts` values, with the reason (GAME_SPEC §16). Newest milestone section first.
 
+## Playtest fix 6 — the canvas was bigger than the window, so the viewport looked off-centre (`render/renderer.ts`)
+
+Fix 5 explained the grid but did not match what the screenshots showed: the cars measured at screen fraction ±0.11 of the frame yet sat visibly right of the
+screen centre. The cause is in the renderer, not the camera rules — `renderer.setSize(width, height, false)` left the canvas's CSS size unset, so the element
+displayed at its **buffer** size (window × devicePixelRatio). On the 1.5× display used for playtesting that is a 1924 × 1242 canvas in a 1283 × 828 window: the
+layout crops a third of the frame off the right and shows the frame's left edge instead, which is exactly the void band beside the desk. Every framing rule was
+therefore being measured through a cropped window.
+
+`setSize(width, height)` now keeps Three's `updateStyle` on, so the canvas CSS box matches the layout and the buffer stays at device resolution. Verified in the
+page: canvas CSS 1283 × 828 with buffer 1924 × 1242 at dpr 1.5, and the desk's left edge now lands 385 px in — the 0.51 m of void the grid case predicts at
+755 px/m, not a cropped third of the frame.
+
+## Playtest fix 5 — the start line centres the cars; desk centring was never part of the spec
+
+The screenshots after fix 4 still read as "not centred", and measuring the grid in the page explained why: the target **was** exactly the pack centrepoint
+(target = pack = (−1.463, 0.772), both cars at screen fraction ±0.16). The scene looked off-centre because of geometry, not a bad aim — the grid sits 0.25 m from
+the desk's left edge (x = −1.55, edge −1.80) and the frame is 1.7–1.9 m across, so centring the cars necessarily shows ~0.6 m of void on the left, and centring
+the desk necessarily puts the cars off-centre. No fixed zoom resolves it: the cars are 0.11 m apart on a 3.6 m desk.
+
+I first tried to buy the choice with a knob, `camera.deskBalance` (blend the aim from the pack centre toward the nearest target that keeps the frame off the void;
+spent only inside the band that holds every live car). It worked mechanically — desk coverage 80 % → 88 %, grid void 0.57 → 0.28 m at 0.5, visibility unchanged — and
+it was **removed** for a spec reason rather than a measurement one: nothing in §5.1–§5.5 says the desk should look centred. Adding a rule that trades the one
+framing the spec does specify (sit on the cars) against a cosmetic preference was the wrong shape of fix, and a shipped value of 0 made the knob dead code.
+
+So the shipped rule is the plain one, and the void is accepted. Measured at the grid (`tools/camera-report.ts`, 16:9, the tool's own grid case): target = pack
+centre, aim off-centre **0.00 m**, cars at screen fraction **±0.10**, **0.57 m** of void at the left frame edge. Centring the desk instead would have put the cars
+at −0.73 / −0.53, i.e. most of the way to the frame edge — the failure fix 4 was written to remove.
+
+Heat numbers with the fix-4 aim and no desk limit (unchanged by this section): nobody-home **0 %**, car 0 / car 1 on frame **99.2 % / 74.6 %**, target off the pack
+centre mean 0.31 m / worst 1.21 m, desk filling 80 % of the frame with the worst frame 60 % void.
+
+## Playtest fix 4 — aim at the centre of the cars it holds, not the nearest legal point
+
+**Centring term in `aimAxis` (`render/cameraRig.ts`)** — no new tunable. A playtest screenshot showed the camera "not centred": a car jammed into the
+right edge of the frame with the whole left half of the frame empty. Cause: when the pack cannot all fit, the candidate chosen was `near(anchor, band)` — the
+cheapest legal target that holds a car — and the cheapest legal target for a car is the edge of its hold band, which puts that car **just inside the frame**,
+i.e. against the frame edge. Candidates now include each car's own centre and every pair midpoint, and equal-hold candidates are scored by how well they centre
+the cars they hold. Score order is now: cars held → front of the pack held → centred on the held cars → distance already travelled (commitment, from fix 2).
+`tools/camera-report.ts` grew the number for this: distance from the target to the live cars' average centrepoint.
+
+**New `camera.centreTolerance: 0.3`** (§5.2): the `emptyFrameUrgency` boost (3× follow) now also fires when the frame has drifted more than 0.3 m from the pack
+centrepoint, not only when it holds nobody. At ω = 7 /s a 1.6 m/s pack outruns the follow and the camera reads as pointed at the wrong place; the urgency closes
+that gap while leaving the smoothing rule (§5.2, "never teleports") intact.
+
+Measured (`tools/camera-report.ts`, 2 cars, 16:9, no bot frame-keeping): frames with nobody on frame 0.16 % → **0 %**; car 0 / car 1 on frame 90.4 % / 83.7 % →
+**99.2 % / 74.6 %**; target-to-pack-centre mean **0.31 m**, worst 1.21 m (the worst is the moment a 2.5 m split forces the frame onto one car — with a 1.92 m frame
+there is no target that centres both). Browser sample: 0.08–0.19 m off-centre at every sample with both cars on frame. The trailer's visibility dropping from 83.7 % to
+74.6 % is the deliberate half of this trade: centring the held car means the one it cannot hold is properly out, arrow and drain bar, rather than half-in at the edge.
+
+**Dev handle** `__desk.camera()`: returns the live target, the live cars' average centrepoint and the frame size, so framing can be checked in the page instead of
+inferred from a screenshot.
+
+## Playtest fix 3 — the desk-edge limit is off (`camera.frameOnDesk: false`)
+
+**New `camera.frameOnDesk` (default `false`)** (§5.1, §5.2). Playtesting after fix 2 showed the same symptom surviving: the frame parked at
+a desk edge with the cars outside it. Cause: the clamp and the pack aim disagree, and the clamp was winning. When the aim wants the target at
+x = 1.3 to hold a pack running hairpin A and the limit says 0.895, the frame stops at the edge and the cars carry on out of it.
+
+The rule is now explicitly **the cars, not the desk**: `aimAtPack` gets unbounded axis limits, so the pack hold works on its own and the frame
+may hang over an edge into the void. `frameOnDesk = true` (with optional `deskVoidAllow` metres of overhang) keeps the desk-bound variant for
+A/B, and `deskLimit` is the single place the two behaviours differ.
+
+Measured (`tools/camera-report.ts`, 2 cars, 16:9, no bot frame-keeping): frames with nobody on frame stays **0.16 %**, car 0 / car 1 on frame
+**90.4 % / 83.7 %** — identical to the clamped variant, which is the point: the clamp was not buying visibility, it was only refusing to show void.
+What it costs is desk coverage 100 % → **85 %** of the heat (worst frame 47 % void), i.e. void beside the desk is now normal at the desk ends and
+while the follow catches a spreading pack. Accepted: a frame pinned away from the cars is worse than an edge of void.
+
+## Playtest fix 2 — the centroid must hold the pack (post-M5)
+
+**`aimAtPack` (`render/cameraRig.ts`)** — no new tunable. A second playtest put **both** cars out of vision at the top-right while
+both were still on the track. Cause: the centroid is not a safe answer on a serpentine. Two cars on opposite lanes are 2–3 m apart
+against a 1.81 m frame (measured pack spread 2.8–3.0 m), so their average is the empty desk between them and the frame sits there with
+nobody in it — 10.8 % of a 2-car heat. The anchor (centroid + travel bias) is now adjusted per axis: take the nearest point that holds
+every live car's whole quad inside the frame if such a point exists on the desk; otherwise shift the least distance that holds the most
+cars.
+
+**Commitment, not centroid-nearest:** the first version of that rule picked whichever side of the too-wide pack was nearest the centroid,
+which alternated as the pack moved, and the critically damped follow averaged the two valid framings back into the gap — the same bug,
+measured as `nobodyHome` still 15 %. Candidates are now scored by (cars held, holds the front of the pack, distance from **where the frame
+already is**), so it commits to one side and only leaves it when that side genuinely holds more.
+
+**New `camera.emptyFrameUrgency: 3`** (§5.2): while the frame holds no live car the follow runs at 21 /s instead of 7 /s. The pack changes
+shape faster than ω = 7 can cross the desk, so the transit itself was reading as both cars out. Result (`tools/camera-report.ts`, 2 cars,
+16:9, centreline drive with no bot frame-keeping — the human case): frames with nobody on frame **10.8 % → 0.16 %**; car 0 / car 1 on frame
+69.8 % / 81.7 % → **90.5 % / 83.7 %**; the desk still fills 100 % of the frame. For comparison the M5 leader rule holds car 0 100 % and car 1
+65.8 %, i.e. the new framing trades ~15 % of the trailer's visibility for not ever showing an empty desk.
+
+**`tools/camera-report.ts` grew** the numbers that made this visible: `% of frames with no live car on frame`, max pack spread, and the worst
+single frame printed with car positions, on-frame flags and the target it chose.
+
+## Playtest fix — camera framing (post-M5, before M6)
+
+**New `camera.mode: 'centroid'`** (§5.2). Playtesting showed a black band filling the left of the screen. Cause: the
+left link runs at x = −1.55 against the desk edge at −1.80, and the §5.2 target `leader − backBias·heading` lands near
+x = −1.75 there, so with the 1.81 m frame its left edge reached x = −2.8 — about a metre of void beside the desk, at the
+grid and at every start/finish pass. The frame is now held on the average centrepoint of the cars still racing (finished
+cars and wrecks excluded: a wreck sits on the floor where it fell and would pull the camera off the desk for the rest of the
+heat), biased along the pack's *average velocity* rather than a heading, because the cars point different ways. Same
+`backBias` / `lookahead` numbers as the leader rule, so a moving pack is framed where it is going. `camera.mode 'leader'`
+keeps the M5 rule for A/B.
+
+**New `camera.deskVoidAllow: 0`** (§5.1): the frame footprint on the desk is `w` across × `h / sin(pitch)` deep, so the
+target's x is kept inside `desk.halfX − w/2` and its z inside `desk.halfZ − h/(2 sin pitch)`. Measured on a 2-car bot heat
+at 16:9 (`tools/camera-report.ts`): the clamped centroid shows the desk **100 %** of the heat, 0 % worst void; the
+unclamped centroid 78 % / 47 %; the unclamped M5 leader rule 74 % / 54 % (target x range −1.70 … +1.50, so the frame was
+hanging off both desk ends). `deskVoidAllow 1` reproduces the old framing if a designer wants the void back as edge margin.
+
+**What did not change:** the out-of-view test itself (§5.3 — still the car's four corners against the live frame), the
+grace/drain/recover values, the leader hysteresis and the field freeze, the assist trigger (§5.5 is still gap-to-leader) and
+bot frame-keeping (§9). Consequence worth knowing before M6 tuning: with the camera on the pack centre the elimination zone
+moves with it, so a leader who runs clear of the pack can be the one that goes out of frame. If that reads wrong in play,
+the switch is `camera.mode 'leader'`, not a physics change.
+
 ## M5 — combat + elimination
 
 **`desk.edgeMode: 'walls'` → `'lethal'`.** The M2 bumper placeholder retires; the spec default goes live (§8.6).
