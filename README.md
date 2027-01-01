@@ -3,7 +3,8 @@
 Local-multiplayer miniature racing on a school desk (see `GAME_SPEC.md`). Currently at **M6**: the game modes. A setup screen
 assigns the four slots (WASD, arrows, gamepads hot-plugged by pressing a button, bots fill whatever nobody claims), the grid
 counts `3…2…1…GO` before the heat starts, and the pause menu and results table bracket every race. Lap goal and desk mode are
-per-heat options, and **SAFE DESK** rescues edge overshoots instead of dropping cars off the table (§7.6). Heat results — finish
+per-heat options, a **pace slider** runs the heat at anything down to half the 2.00 m/s car, and **SAFE DESK** rescues edge
+overshoots instead of dropping cars off the table (§7.6). Heat results — finish
 order, walkover, `DNF (time)` at the cap — stand in a results table with RACE AGAIN / CHANGE PLAYERS. Underneath is the M5 desk:
 cars shove each other with the shove bonus, teeter on the table edge before falling off, and are eliminated when their
 out-of-view clock runs out; trailing humans get a visible catch-up assist. The M4 desk is still there too — a four-lane
@@ -76,7 +77,7 @@ src/render/                 renderer + frame contract, camera rig, desk, circuit
 src/input/keyboard.ts       keyboard halves A (WASD) / B (arrows) / C (IJKL) with input smoothing
 src/input/gamepads.ts       Gamepad API polling, standard mapping + digital fallbacks, press-a-button claiming, hot-plug and pad-lost reporting (§3.2)
 src/input/slots.ts          the heat's line-up: four slot definitions, pad claims, bot swap on a dropped pad (§3.1)
-src/ui/setup.ts             setup screen: slot cards, pad claiming, lap goal and desk mode chips, RACE (§12)
+src/ui/setup.ts             setup screen: slot cards, pad claiming, lap goal, pace slider, desk mode chips, RACE (§12)
 src/ui/countdown.ts         the grid countdown 3…2…1…GO as wall-clock state (§2)
 src/ui/hud.ts               DOM standings, telemetry, MISSED GATE / WRONG WAY, countdown numerals, pause menu, results panel
 tests/                      car + track + props + visibility + racing + kerbs + collision + fall + assist + camera + countdown + safeDesk + bots + gamepad + slots unit tests
@@ -242,7 +243,7 @@ second road; that is a map change, so it is an open question (§19.2) rather tha
   infinite extension of a gate line on the far side of the desk).
 - The camera retargets only after a challenger has clearly led (§5.2); a car a whole frame behind reads
   `OFF FRAME` with the drain bar.
-- Sim is deterministic for identical inputs (unit test). 158 unit tests pass.
+- Sim is deterministic for identical inputs (unit test). 167 unit tests pass.
 
 ### M4 — stationery, surfaces, jumps (measured headlessly with `tools/heat-report.ts`, seen in Chromium)
 
@@ -325,7 +326,9 @@ second road; that is a map change, so it is an open question (§19.2) rather tha
 ### M6 — game modes (measured headlessly with `tools/modes-report.ts`, flow verified in Chromium)
 
 - **The flow** (§2): boot → setup screen → `RACE` (or `Enter`) → grid countdown `3…2…1…GO` (3 s count + 0.7 s of GO, under
-  which the heat is already running). The countdown is wall-clock in the state machine and the sim is not stepped during it,
+  which the heat is already running). The setup screen's **pace slider** (`50 … 100 %` of `car.topSpeed`, default 100 %) is a heat
+  option like laps and desk mode: `__desk.start({ speedScale: 0.5 })` and the slider both run the heat with top speed, throttle,
+  braking and reverse at half, and the mode strip reads `pace 50 % (1.00 m/s)`. The countdown is wall-clock in the state machine and the sim is not stepped during it,
   so throttle is ignored until GO and no out-of-view clock can run. `Esc` opens the clickable pause menu mid-race
   (Resume / Restart / Back to setup); blur / tab-hide / window-resize pause **only while racing**, and a decided heat stops
   stepping until the results panel's `RACE AGAIN` / `CHANGE PLAYERS` (or `R`) moves on. The setup panel covers the whole window

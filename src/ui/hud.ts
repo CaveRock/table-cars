@@ -91,6 +91,8 @@ export interface RaceResultRow {
 export interface RaceOptionsShown {
   laps: number;
   edgeMode: DeskEdgeMode;
+  /** the heat's pace dial (§12): 1 = the §14 car */
+  speedScale: number;
 }
 
 export interface PauseActions {
@@ -153,10 +155,12 @@ export class Hud {
     const aspectWarning = frame.clamped
       ? `\n<span class="warn">⚠ frame clamped by window aspect</span>`
       : '';
+    const pace =
+      options.speedScale >= 1 ? '' : ` · pace ${Math.round(options.speedScale * 100)} % (${(CFG.car.topSpeed * options.speedScale).toFixed(2)} m/s)`;
     this.mode.innerHTML =
       `${MODE_LABEL[options.edgeMode]}\n` +
       `frame ${frame.w.toFixed(2)} m × ${frame.h.toFixed(2)} m\n` +
-      `${options.laps} laps · ${CFG.race.checkpoints} gates · cap ${CFG.race.timeCap}s${aspectWarning}`;
+      `${options.laps} laps · ${CFG.race.checkpoints} gates · cap ${CFG.race.timeCap}s${pace}${aspectWarning}`;
   }
 
   setTelemetry(visible: boolean): void {

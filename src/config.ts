@@ -44,7 +44,14 @@ export const CFG = {
   },
 
   car: {
+    /** The ceiling a heat can be run at (§14). The setup screen's pace slider scales *from* this down to `paceMin`. */
     topSpeed: 2.0,
+    /**
+     * The lowest pace the setup screen offers (§12): a fraction of `topSpeed`. Half speed is the point where a
+     * younger or hesitant player can still clear the hairpins — the corner speeds fall with it — without the desk
+     * becoming a crawl.
+     */
+    paceMin: 0.5,
     accel: 3.2,
     brakeForce: 5.0,
     maxReverse: 0.6,

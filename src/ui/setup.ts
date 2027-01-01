@@ -15,6 +15,11 @@ export interface SetupState {
   laps: number;
   safeDesk: boolean;
   sound: boolean;
+  /**
+   * The pace dial (§12): a fraction of `car.topSpeed`, `car.paceMin … 1`. 1 — the default, and the top of the slider —
+   * is the §14 car; less runs the same handling at a lower ceiling for players who find 2.00 m/s too quick.
+   */
+  speedScale: number;
 }
 
 export interface SetupHandlers {
@@ -28,6 +33,22 @@ export interface SetupHandlers {
 const LAP_CHOICES = [1, 4, 8];
 const COLOURS = CFG.players.colours;
 
+/** The pace slider's ends, in whole percent: `car.paceMin` … 100 % of `car.topSpeed` (§12, §14). */
+const PACE_MIN_PERCENT = Math.round(CFG.car.paceMin * 100);
+const PACE_STEP_PERCENT = 5;
+
+/** What the slider reads back: the percent and the m/s ceiling it means. */
+export function paceLabel(scale: number): string {
+  const percent = Math.round(scale * 100);
+  return `${percent} % · ${(CFG.car.topSpeed * scale).toFixed(2)} m/s`;
+}
+
+/** Clamps a slider value into the range the game will run. */
+export function paceFromPercent(percent: number): number {
+  const scale = percent / 100;
+  return Math.max(CFG.car.paceMin, Math.min(1, scale));
+}
+
 /** Each slot cycles through these; the guard skips keyboard halves another slot already claims (§3.1). */
 const CYCLE: SlotSource[] = ['keyboardA', 'keyboardB', 'keyboardC', 'bot', 'gamepad'];
 
@@ -38,7 +59,14 @@ export function defaultSetupState(): SetupState {
     { source: 'bot', label: labelForSource('bot', 2) },
     { source: 'bot', label: labelForSource('bot', 3) },
   ];
-  return { lineup, padClaims: new Map(), laps: CFG.race.laps, safeDesk: CFG.desk.edgeMode === 'safe', sound: true };
+  return {
+    lineup,
+    padClaims: new Map(),
+    laps: CFG.race.laps,
+    safeDesk: CFG.desk.edgeMode === 'safe',
+    sound: true,
+    speedScale: 1, // the §14 car: the slider tops out at it, so a default heat is unchanged
+  };
 }
 
 /** The next source for a slot, skipping halves claimed elsewhere and the source it already has. */
@@ -150,6 +178,12 @@ export class SetupScreen {
           <button class="chip ${this.state.safeDesk ? 'on' : ''}" data-edge="safe">SAFE DESK</button>
           &nbsp; sound <button class="chip ${this.state.sound ? 'on' : ''}" data-sound="1">${this.state.sound ? 'ON' : 'OFF'} <span class="dim">(audio: M7)</span></button>
         </div>
+        <div class="setup-line setup-pace">pace
+          <input type="range" id="setup-pace" min="${PACE_MIN_PERCENT}" max="100" step="${PACE_STEP_PERCENT}"
+                 value="${Math.round(this.state.speedScale * 100)}" aria-label="top speed as a percentage of the ${CFG.car.topSpeed.toFixed(2)} m/s car" />
+          <span id="setup-pace-read">${paceLabel(this.state.speedScale)}</span>
+          <span class="dim">— 100 % is the full-speed car; lower it if 2.00 m/s is too quick to handle</span>
+        </div>
         <button class="setup-race" id="setup-race">RACE <span class="dim">or press Enter</span></button>
         <div class="setup-line dim">P1 WASD · P2 arrows · Esc pause · R restart · H telemetry</div>
       </div>`;
@@ -183,6 +217,18 @@ export class SetupScreen {
       this.state.sound = !this.state.sound;
       this.render();
     });
+    const pace = this.root.querySelector<HTMLInputElement>('input#setup-pace');
+    if (pace) {
+      // the read-out updates as the slider moves, so the m/s ceiling is visible before the heat starts
+      pace.oninput = () => {
+        this.state.speedScale = paceFromPercent(Number(pace.value));
+        const read = $('span#setup-pace-read');
+        if (read) read.textContent = paceLabel(this.state.speedScale);
+        this.handlers.onOptions?.(this.state);
+      };
+      // a dragged slider must not also fire the click that starts the heat
+      pace.onclick = (event) => event.stopPropagation();
+    }
     $('button#setup-race')?.addEventListener('click', () => this.handlers.onStart(this.state));
   }
 }

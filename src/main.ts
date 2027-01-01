@@ -11,7 +11,7 @@ import { botIntent, createBotProfiles, type BotProfile } from './sim/bots';
 import type { DeskEdgeMode } from './sim/desk';
 import { bestByProgress, gapToLeader, leaderOf, standingsOf, timeGapToLeader } from './sim/elimination';
 import { mulberry32 } from './sim/rng';
-import { createSim, lapFraction, lapOf, stepSim, type RaceOptions, type SimState } from './sim/state';
+import { createSim, clampSpeedScale, heatTopSpeed, lapFraction, lapOf, stepSim, type RaceOptions, type SimState } from './sim/state';
 import type { CarState, Intent } from './sim/types';
 import { Countdown } from './ui/countdown';
 import { Hud, ordinal, type RaceResultRow, type StandingRow } from './ui/hud';
@@ -47,7 +47,10 @@ const setup = new SetupScreen(setupEl, setupState, {
   onStart: (state) => startRace(state),
   connectedPads: () => pads.connectedPads(),
   onOptions: (state) =>
-    hud.setMode({ laps: state.laps, edgeMode: state.safeDesk ? 'safe' : 'lethal' }, stage.frame),
+    hud.setMode(
+      { laps: state.laps, edgeMode: state.safeDesk ? 'safe' : 'lethal', speedScale: clampSpeedScale(state.speedScale) },
+      stage.frame,
+    ),
 });
 
 let bus: InputBus | null = null;
@@ -97,7 +100,12 @@ function startRace(state: SetupState, options: RaceOptions = {}, skipCountdown =
   pads.openForClaims = true; // a slot still waiting for its pad can claim it until GO (§3.2)
 
   const lineup: SlotDefinition[] = state.lineup.map((slot) => ({ ...slot }));
-  heatOptions = { laps: state.laps, edgeMode: state.safeDesk ? 'safe' : 'lethal', ...options };
+  heatOptions = {
+    laps: state.laps,
+    edgeMode: state.safeDesk ? 'safe' : 'lethal',
+    speedScale: clampSpeedScale(state.speedScale),
+    ...options,
+  };
   sim = newSim(heatOptions.edgeMode ?? 'lethal', heatOptions);
   bus = createInputBus(lineup, pads, {
     bindings: state.padClaims,
@@ -161,10 +169,11 @@ function gotoSetup(): void {
   setup.show();
 }
 
-function heatOptionsShown(): { laps: number; edgeMode: DeskEdgeMode } {
+function heatOptionsShown(): { laps: number; edgeMode: DeskEdgeMode; speedScale: number } {
   return {
-    laps: sim.lapTarget,
+    laps: phase === 'setup' ? setupState.laps : sim.lapTarget,
     edgeMode: phase === 'setup' ? (setupState.safeDesk ? 'safe' : 'lethal') : sim.edgeMode,
+    speedScale: phase === 'setup' ? clampSpeedScale(setupState.speedScale) : sim.speedScale,
   };
 }
 
@@ -269,7 +278,7 @@ declare global {
       readonly sim: SimState;
       readonly phase: Phase;
       /** start a heat without touching the setup screen: keyboard line-up by default, all bots with `bots: true` */
-      start(options?: { bots?: boolean; safeDesk?: boolean; laps?: number }): void;
+      start(options?: { bots?: boolean; safeDesk?: boolean; laps?: number; speedScale?: number }): void;
       park(x: number, z: number, headingDeg: number): void;
       /** where the frame is sitting right now, and where the cars' average centrepoint is */
       camera(): { targetX: number; targetZ: number; packX: number; packZ: number; w: number; h: number };
@@ -287,7 +296,7 @@ if (import.meta.env.DEV) {
     get phase(): Phase {
       return phase;
     },
-    start(options: { bots?: boolean; safeDesk?: boolean; laps?: number } = {}): void {
+    start(options: { bots?: boolean; safeDesk?: boolean; laps?: number; speedScale?: number } = {}): void {
       const state = defaultSetupState();
       if (options.bots) {
         state.lineup = state.lineup.map((slot, index) => ({
@@ -298,6 +307,7 @@ if (import.meta.env.DEV) {
       }
       state.safeDesk = options.safeDesk ?? false;
       state.laps = options.laps ?? CFG.race.laps;
+      state.speedScale = options.speedScale ?? 1;
       startRace(state, {}, true); // harness heats skip the countdown so a measurement starts at t = 0
     },
     /**
@@ -422,7 +432,7 @@ function frame(now: number): void {
       for (const [id, profile] of botDrivers) {
         const car = sim.cars[id];
         if (car && car.state === 'live') {
-          intents.set(id, botIntent(car, profile, sim.cars, sim.track, cameraLeader));
+          intents.set(id, botIntent(car, profile, sim.cars, sim.track, cameraLeader, heatTopSpeed(sim)));
         }
       }
       stepSim(sim, intents, CFG.physics.dt, cameraFrame);

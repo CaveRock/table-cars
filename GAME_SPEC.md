@@ -554,6 +554,9 @@ interface Car {
 *As implemented in `src/sim/car.ts`, with one correction found while measuring the M4 hairpins.*
 1. **Longitudinal**: `vLong += (throttle × accel − brake × brakeForce × sign(vLong) − drag × vLong) × dt`.
    Clamped to `[−maxReverse, topSpeed]`, `maxReverse = 0.6 m/s`.
+   The setup screen's pace dial (§12) scales `topSpeed`, `accel`, `brakeForce` and `maxReverse` by the same fraction —
+   grip, slip, steering authority and the corner-speed ceiling are untouched, so a slower heat is the same car driven more
+   gently, and every corner on the desk stays drivable at the same relative throttle.
 2. **Steering**: `yawTarget = steer × maxYawRate × speedFactor` where
    `speedFactor = clamp(|vLong| / 0.8, 0, 1)` and the sign flips when reversing (steering is ineffective
    at a standstill, as in the original game). `yawRate` approaches `yawTarget` at 12 /s so the car has
@@ -784,7 +787,9 @@ device-pixel buffer size, and on a scaled display the layout crops the frame, wh
 
 **Setup screen**: title, four slot cards (colour, current source: `Keyboard A` / `Keyboard B` / `Pad 1` /
 `Bot` / `Empty — press a button on a pad`), lap-count selector (1 / 4 / 8; 4 is the ~60 s default), desk-edge
-toggle (`LETHAL` / `SAFE DESK`, §7.6), sound on/off, `RACE` button.
+toggle (`LETHAL` / `SAFE DESK`, §7.6), **pace slider** (`car.paceMin` … 100 % of `car.topSpeed`, default at the top:
+100 % is the §14 car, and dragging it down runs the same handling at a lower speed ceiling for players who find
+2.00 m/s too quick), sound on/off, `RACE` button.
 Keyboard conflict guard: both halves can't be the same key set; `I J K L` is offered as a third option.
 
 **In-race HUD**
@@ -825,11 +830,11 @@ the transparency panel that makes a surface change visible rather than felt-only
 chip in the car's own colour — combat and assist are legible on screen, not implied.
 
 Implemented in M6: the **setup screen** (four slot cards showing what drives each car and how to claim it, `LAP GOAL: 1 / 4 / 8`
-and `DESK EDGES: LETHAL / SAFE DESK` chips, a `RACE` button — `Enter` works too); the **countdown numerals** centre-screen
+and `DESK EDGES: LETHAL / SAFE DESK` chips, a `PACE` slider reading back the percent and the m/s ceiling it means, a `RACE` button — `Enter` works too); the **countdown numerals** centre-screen
 (`3…2…1…GO`, `GO` lingering under the racing start); the **pause menu** as a clickable Resume / Restart race / Back to setup
 overlay; and the **results table** — ordinal, player chip, laps, time or score time, gap to winner, best lap, how each car got
 there — with `RACE AGAIN` / `CHANGE PLAYERS` and the `SAFE DESK` tag. The mode strip carries the heat's own options (edge mode,
-laps, cap) rather than the compile-time defaults; the standings flash `RESCUED` on a car inside the rescue window (§7.6), and the
+laps, cap, and the pace dial when it is below 100 %) rather than the compile-time defaults; the standings flash `RESCUED` on a car inside the rescue window (§7.6), and the
 telemetry counts `rescues` per heat alongside `falls`.
 
 ---
@@ -889,7 +894,8 @@ window resizing mid-race changes fairness — resizing during a race is blocked 
 |---|---|---|
 | `physics.dt` | 1/120 | fixed step |
 | `render.maxFps` | 60 | presentation cap (§8.1): `renderer.render` runs once every ⌈display refresh ÷ 60⌉ RAF ticks; the sim, camera follow and input smoothing tick on every RAF tick regardless |
-| `car.topSpeed` | 2.00 m/s | forward limit |
+| `car.topSpeed` | 2.00 m/s | forward limit, and the top of the setup screen's pace slider (§12) |
+| `car.paceMin` | 0.5 | the lowest pace the setup screen offers: a fraction of `car.topSpeed`. A heat at 50 % runs top speed, throttle and braking all at half (§8.3), so it is the same car driven more gently, not a different one |
 | `car.accel` | 3.20 m/s² | throttle |
 | `car.brake` | 5.00 m/s² | braking |
 | `car.maxReverse` | 0.60 m/s | reverse cap |
@@ -991,8 +997,8 @@ not part of the tuning surface.
 
 ## 16. Verification
 
-- **Unit tests** (Vitest) on pure sim: 15 files, 158 tests — `car`, `track`, `props`, `visibility`, `racing`, `kerbs`,
-  `collision`, `fall`, `assist`, `camera`, `countdown`, `safeDesk`, `bots`, `gamepad`, `slots`. Arc-length
+- **Unit tests** (Vitest) on pure sim: 16 files, 167 tests — `car`, `track`, `props`, `visibility`, `racing`, `kerbs`,
+  `collision`, `fall`, `assist`, `camera`, `countdown`, `safeDesk`, `bots`, `gamepad`, `slots`, `pace`. Arc-length
   progress monotonicity; checkpoint/lap counting including reversed traversal and cut laps, and which gate a skipped lap
   actually missed (`car.missedGates`); SAT collision separation
   (no overlaps after resolution); out-of-view timer drain/recover/pause; **stationery line-up guards** (every blocking
@@ -1024,7 +1030,9 @@ an edge is a clamp with no penalty, an airborne overshoot is dragged back over t
 cost, still flying if it is high — off-screen elimination runs identically in SAFE mode, and a 60 s 4-bot safe soak eliminates
 nobody); **bots** (a full 4-lap heat on the furnished lethal desk finishes with 0 falls and no bot outed by the camera, pace
 never exceeds the cap, a bot passes a stopped rival with **0 contacts**, and the anti-edge intent brakes and turns inward instead
-of accelerating into an open edge; bots are never assisted); **gamepad reads and hot-plug** (standard mapping plus the `A`/`B`/D-pad
+of accelerating into an open edge; bots are never assisted); **the pace dial** (it defaults to 1 so a plain heat is the §14 car, clamps to
+`[car.paceMin, 1]`, scales top speed / throttle / braking / reverse together at half pace, still respects the assist's +15 % of *that*
+ceiling, and a bot heat run at 50 % never exceeds 1.00 m/s while still driving); **gamepad reads and hot-plug** (standard mapping plus the `A`/`B`/D-pad
 fallbacks and the steer deadzone, press-a-button claims the lowest open slot, a pad joining while claims are closed stays inert, a
 dropped pad is reported lost); **the M6 line-up** (four defaults, the keyboard conflict guard, and a pad claim that never steals a
 keyboard half).

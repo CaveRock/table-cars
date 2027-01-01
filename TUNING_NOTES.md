@@ -2,6 +2,34 @@
 
 Changes to `src/config.ts` values, with the reason (GAME_SPEC §16). Newest milestone section first.
 
+## Pace dial on the setup screen (`car.paceMin`, `src/ui/setup.ts`, `src/sim/car.ts`)
+
+**New `car.paceMin: 0.5`** (§14). The setup screen gained a slider whose **top end is the §14 car** — 100 % is
+`car.topSpeed` 2.00 m/s unchanged, so no default heat or existing measurement moves — and whose bottom end is half it.
+The option travels as a heat option (`RaceOptions.speedScale` → `sim.speedScale`, clamped to `[car.paceMin, 1]` so the UI
+cannot invent a faster car), the same route the lap goal and desk mode take.
+
+**What scales, and why those four**: `stepCar(…, pace)` multiplies `topSpeed`, `accel`, `brakeForce` and `maxReverse` by the
+dial. Scaling the cap alone would leave a car with full throttle and full brakes trying to reach a speed it is capped under —
+it would spend every corner exit pinned at the ceiling, which reads as a duller car rather than a gentler one. Scaling the
+four together makes a 50 % heat the same car driven more gently: the grip ceiling, the slip threshold, the steering authority
+and `maxYawRate` are untouched, so the hairpins stay drivable at the same relative throttle and the drive *lines* are the same
+lines. `car.maxLateralAccel` deliberately does not move: at half pace no corner on the desk is grip-limited any more than it was.
+
+**Driver layer follows the heat, not the §14 car**: `cornerSpeedAt` / `cornerSpeedAhead` / `followTrackIntent` / `botIntent`
+take the heat's top speed (`heatTopSpeed(sim)`), so bots brake for corners against the ceiling they actually run under, and the
+braking horizon scales with the scaled brake force. Without this a bot in a 50 % heat still aims at 2.00 m/s through the far
+straight and brakes far too late.
+
+**Left absolute on purpose**: `collision.shoveSpeed` 1.20 m/s (§8.5) and the catch-up assist (§5.5) are not scaled. A slow heat
+therefore shoves less — a rival closed at under 1.2 m/s is leaned on rather than thrown — which is the right side of the
+trade for the players the dial exists for. Assist still multiplies the heat ceiling (+15 % of it), never the §14 one.
+
+Measured (`tests/pace.test.ts`, 9 cases): half pace reaches 1.00 m/s flat out, the build-up at any moment is ~half the
+full-pace speed, reverse caps at 0.30 m/s, assisted half pace tops out at 1.15 m/s, and a 20 s 2-bot heat at 50 % never
+exceeds 1.00 m/s while still driving. In Chromium the mode strip reads `4 laps · 4 gates · cap 120s · pace 50 % (1.00 m/s)`
+and the telemetry peaks at 0.80 m/s through Turn 1.
+
 ## Camera framing fix — the lead car is always on frame (`src/render/cameraRig.ts`)
 
 **No `config.ts` value changed**: this is the aim rule, not a tunable. The pack centroid is still what the frame is held on, but

@@ -57,6 +57,11 @@ export interface SimState {
   lapTarget: number;
   /** which desk-edge rule this heat runs under (§7.6): lethal, or SAFE DESK with rescues (§14) */
   edgeMode: DeskEdgeMode;
+  /**
+   * The heat's pace dial (§12): 1 runs the §14 car, less than 1 scales top speed, throttle and braking together so a
+   * slower heat is the same handling at a lower ceiling. Clamped to `[car.paceMin, 1]`.
+   */
+  speedScale: number;
   /** rescues this heat under SAFE DESK (§7.6), for the telemetry read-out and the soak checks */
   rescues: number;
   /** cars that have finished so far, which is also their position order (§6.2) */
@@ -75,12 +80,24 @@ const GRID_BOUNDS: DeskBounds = {
 };
 
 /**
- * What the setup screen chooses for a heat (§12, M6): the lap count and the desk-edge rule. Everything else
- * about a heat comes straight from `CFG` (§14). Omitted keys fall back to the tunables.
+ * What the setup screen chooses for a heat (§12, M6): the lap count, the desk-edge rule and the pace dial. Everything
+ * else about a heat comes straight from `CFG` (§14). Omitted keys fall back to the tunables.
  */
 export interface RaceOptions {
   laps?: number;
   edgeMode?: DeskEdgeMode;
+  /** 1 = the §14 car; clamped into `[car.paceMin, 1]` so the setup slider cannot invent a faster car */
+  speedScale?: number;
+}
+
+/** The pace dial a heat runs at: the setup screen's fraction of the §14 car, clamped to the range the UI can offer. */
+export function clampSpeedScale(scale: number | undefined): number {
+  return Math.max(CFG.car.paceMin, Math.min(1, scale ?? 1));
+}
+
+/** The heat's top speed: `car.topSpeed` scaled by the pace dial. Bots and the HUD read the car through this. */
+export function heatTopSpeed(state: SimState): number {
+  return CFG.car.topSpeed * state.speedScale;
 }
 
 export function createSim(
@@ -114,6 +131,7 @@ export function createSim(
     airJumps: 0,
     lapTarget: options.laps ?? CFG.race.laps,
     edgeMode: options.edgeMode ?? CFG.desk.edgeMode,
+    speedScale: clampSpeedScale(options.speedScale),
     rescues: 0,
     finishedCount: 0,
     winnerId: -1,
@@ -178,7 +196,9 @@ export function stepSim(state: SimState, intents: Map<number, Intent>, dt: numbe
       gripMultiplierAt(car, state.props, state.time) *
       (car.teetering ? CFG.fall.teeterGripMul : 1) *
       rescueGrip;
-    stepCar(car, intent ?? idleIntent(), dt, state.time, { gripMul, airborne: !car.grounded }, car.assist);
+    stepCar(car, intent ?? idleIntent(), dt, state.time, { gripMul, airborne: !car.grounded }, car.assist, {
+      scale: state.speedScale,
+    });
 
     // ramps: leaving a lip fast enough turns the drive into a jump (§8.4)
     const at = before.get(car.id)!;

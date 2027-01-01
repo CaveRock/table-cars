@@ -102,6 +102,7 @@ export function botIntent(
   cars: CarState[],
   track: Track,
   cameraLeader: CarState | undefined,
+  topSpeed: number = CFG.car.topSpeed,
 ): Intent {
   const B = CFG.bots;
   const rivals = cars.filter((c) => c.id !== car.id && c.state === 'live');
@@ -156,7 +157,7 @@ export function botIntent(
 
   if (closingBehind(car, rivals, B.shoveWatch)) speedScale *= 0.85;
 
-  const intent = followTrackIntent(car, track, { speedScale, lineOffset: line });
+  const intent = followTrackIntent(car, track, { speedScale, lineOffset: line, topSpeed });
 
   // the anti-edge rule (§9): driving toward an edge this closely means braking, not throttle
   let outwardX = 0;

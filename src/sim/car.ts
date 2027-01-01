@@ -82,7 +82,19 @@ const DESK: DriveSurface = { gripMul: 1, airborne: false };
  * Car dynamics (§8.3). Mutates the car in place; pure with respect to everything else.
  * `assist` is the live catch-up-assist strength 0..1 (§5.5): it lifts top speed, throttle and grip in proportion,
  * never steering authority, so an assisted car stays predictable.
+ *
+ * `pace` is the heat's pace dial from the setup screen (§12), 1 = the §14 car: top speed, throttle and braking all
+ * scale by it, so a slower heat is the same car driven more gently rather than a car with different handling — the
+ * grip ceiling, the slip threshold and the steering authority are untouched, and every corner on the desk stays
+ * drivable at the same relative throttle.
  */
+export interface Pace {
+  /** 1 = the §14 car. Below 1 scales top speed, throttle, braking and reverse together. */
+  scale: number;
+}
+
+const FULL_PACE: Pace = { scale: 1 };
+
 export function stepCar(
   car: CarState,
   intent: Intent,
@@ -90,10 +102,12 @@ export function stepCar(
   time: number,
   surface: DriveSurface = DESK,
   assist = 0,
+  pace: Pace = FULL_PACE,
 ): void {
   const boost = CFG.assist;
-  const topSpeed = C.topSpeed * (1 + assist * (boost.speedMul - 1));
-  const accelMul = 1 + assist * (boost.accelMul - 1);
+  const speedMul = pace.scale;
+  const topSpeed = C.topSpeed * speedMul * (1 + assist * (boost.speedMul - 1));
+  const accelMul = speedMul * (1 + assist * (boost.accelMul - 1));
 
   const traction = surface.airborne ? CFG.props.airTraction : surface.gripMul;
   const grip = C.baseGrip * surface.gripMul * (1 + assist * (boost.gripMul - 1)) * (surface.airborne ? 0 : 1);
@@ -106,11 +120,11 @@ export function stepCar(
 
   if (intent.throttle > 0) vLong += intent.throttle * C.accel * accelMul * traction * dt;
   if (intent.brake > 0) {
-    if (vLong > 0.02) vLong -= intent.brake * C.brakeForce * traction * dt;
-    else vLong -= intent.brake * C.accel * C.reverseAccelMul * traction * dt;
+    if (vLong > 0.02) vLong -= intent.brake * C.brakeForce * speedMul * traction * dt;
+    else vLong -= intent.brake * C.accel * C.reverseAccelMul * speedMul * traction * dt;
   }
   vLong -= C.drag * vLong * dt;
-  vLong = Math.min(topSpeed, Math.max(-C.maxReverse, vLong));
+  vLong = Math.min(topSpeed, Math.max(-C.maxReverse * speedMul, vLong));
 
   // recompose in the same frame it was taken from: the world velocity must not rotate with the car
   car.vx = vLong * f0.x + vLat * r0.x;

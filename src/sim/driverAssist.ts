@@ -15,14 +15,17 @@ const CORNER_ARC = 0.45; // metres of centreline that define one corner
  * and steering, which allows `maxYawRate · r` because holding radius r at speed v needs a yaw rate of v / r. On the
  * classroom table the hairpins are set so that grip is the binding limit, which is the whole point of a desk-wide
  * circuit: the road asks what the car can stick, not how fast its wheels can turn.
+ *
+ * `topSpeed` is the heat's ceiling (§12 pace dial), which caps both limits: a slower heat drives the same lines more
+ * gently, so a driver must not aim at the §14 speed in a heat set below it.
  */
-export function cornerSpeedAt(track: Track, index: number): number {
+export function cornerSpeedAt(track: Track, index: number, topSpeed: number = CFG.car.topSpeed): number {
   const curvature = trackCurvatureAt(track, index, CORNER_ARC);
-  if (curvature < 1e-3) return CFG.car.topSpeed;
+  if (curvature < 1e-3) return topSpeed;
   const radius = 1 / curvature;
   const gripSpeed = Math.sqrt(CFG.car.maxLateralAccel / curvature);
   const steeringSpeed = CFG.car.maxYawRate * radius;
-  return Math.min(CFG.car.topSpeed, gripSpeed, steeringSpeed);
+  return Math.min(topSpeed, gripSpeed, steeringSpeed);
 }
 
 /** The sharpest road within `horizon` metres ahead, which is what decides how far ahead a driver should be aiming. */
@@ -36,11 +39,16 @@ export function tightestCurvatureAhead(track: Track, index: number, horizon: num
 }
 
 /** The slowest corner within `horizon` metres ahead, so braking starts early enough to make it. */
-export function cornerSpeedAhead(track: Track, index: number, horizon: number): number {
+export function cornerSpeedAhead(
+  track: Track,
+  index: number,
+  horizon: number,
+  topSpeed: number = CFG.car.topSpeed,
+): number {
   const steps = Math.round(horizon / track.spacing);
-  let slowest: number = CFG.car.topSpeed;
+  let slowest: number = topSpeed;
   for (let i = 0; i <= steps; i++) {
-    slowest = Math.min(slowest, cornerSpeedAt(track, (index + i) % track.samples.length));
+    slowest = Math.min(slowest, cornerSpeedAt(track, (index + i) % track.samples.length, topSpeed));
   }
   return slowest;
 }
@@ -60,10 +68,13 @@ export function cornerSpeedAhead(track: Track, index: number, horizon: number): 
 export function followTrackIntent(
   car: CarState,
   track: Track,
-  options: { lookahead?: number; speedScale?: number; lineOffset?: number } = {},
+  options: { lookahead?: number; speedScale?: number; lineOffset?: number; topSpeed?: number } = {},
 ): Intent {
   const speedScale = options.speedScale ?? 1;
   const lineOffset = options.lineOffset ?? 0;
+  const topSpeed = options.topSpeed ?? CFG.car.topSpeed;
+  // the heat's pace dial scales braking force with top speed (§12), so the braking horizon moves with it
+  const brakeForce = CFG.car.brakeForce * (topSpeed / CFG.car.topSpeed);
 
   const sharpestAhead = tightestCurvatureAhead(track, car.trackIndex, 0.6);
   const radiusAhead = sharpestAhead > 1e-3 ? 1 / sharpestAhead : 4;
@@ -88,8 +99,8 @@ export function followTrackIntent(
   const gain = 1.45 / lookahead;
   const steer = Math.max(-1, Math.min(1, error * gain));
 
-  const brakingDistance = (car.speed * car.speed) / (2 * CFG.car.brakeForce);
-  const limit = cornerSpeedAhead(track, car.trackIndex, lookahead + brakingDistance) * speedScale;
+  const brakingDistance = (car.speed * car.speed) / (2 * brakeForce);
+  const limit = cornerSpeedAhead(track, car.trackIndex, lookahead + brakingDistance, topSpeed) * speedScale;
 
   const speedError = limit - car.speed;
   if (speedError > 0.12) return { throttle: Math.min(1, 0.45 + speedError), brake: 0, steer };

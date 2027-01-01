@@ -81,6 +81,9 @@
         background: rgba(255, 255, 255, 0.05);
       }
       .setup-line { margin: 8px 0; white-space: normal; }
+      /* §12 pace dial: a slider whose top end is the §14 car, so a heat can be run slower than it */
+      .setup-pace input[type='range'] { width: 190px; vertical-align: middle; accent-color: var(--accent); }
+      .setup-pace #setup-pace-read { color: var(--accent); margin: 0 6px; }
       .chip { padding: 3px 9px; margin: 0 2px; }
       .chip.on { background: #2f6f8f; border-color: #6cb0cc; color: #eaf4f8; }
       .setup-race { font-size: 15px; letter-spacing: 0.14em; padding: 9px 22px; margin-top: 6px; color: var(--accent); border-color: rgba(255, 204, 77, 0.5); }
