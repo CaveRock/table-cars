@@ -7,10 +7,11 @@ table covered in stationery. The view is a fixed angled 3/4 (isometric-ish) came
 centres on the current leader at a fixed zoom** — the leader is always safe, and anyone who drops too
 far behind falls off the edge of the screen and is out of the race. Falling off the table is also out.
 
-**Implementation status**: M0, M1 and M2 complete and verified in Chromium — desk diorama, fixed 3/4 camera and
-frame contract, two keyboard players, a measured circuit with lap progress, leader-follow camera with
-hysteresis, standings with metre gaps, and the out-of-view timer running (elimination itself is M5). See
-`README.md` for the current placeholders and how to run it.
+**Implementation status**: M0–M5 complete — desk diorama, fixed 3/4 camera and frame contract, two keyboard players, a
+measured circuit with lap progress, leader-follow camera with hysteresis, standings with metre gaps, the stationery
+line-up with surfaces and jumps (M4), and since M5 real combat: car↔car shoving with the shove bonus, teetering and
+falling off the table, out-of-view elimination with the field freeze, the catch-up assist, and eliminated cars scored in
+the standings. See `README.md` for the current placeholders and how to run it.
 
 ---
 
@@ -33,7 +34,7 @@ hysteresis, standings with metre gaps, and the out-of-view timer running (elimin
 | Modes | Local only: 2 keyboard players + up to 4 gamepads, empty slots fillable with **bots (1 difficulty)** |
 | UI/audio | Minimal loop: player setup → countdown → race HUD → results. Synthesised SFX, no music |
 | Desk edges | Lethal by default, with a **`SAFE DESK` setup toggle** that rescues off-table cars (§7.6) |
-| Shortcuts | **Both kept**: book-bridge jump + pen rail chute |
+| Shortcuts | **Both kept**: book-bridge jump + pen rail chute — on this serpentine they are the two fast *lines* through the interior straight, not separate roads (§7.2) |
 | HUD transparency | **No minimap of the loop** — the world stays 1:1 with what the frame shows |
 | Spectator camera | **Leader-only, always.** Eliminated players get no camera control |
 | Title | **Desk Machines** |
@@ -173,6 +174,12 @@ Per live car, `oov ∈ [0, 3.0]`:
 - A player who is out of frame at the exact moment they cross the finish line finishes normally.
 - Out-of-view does **not** apply during countdown or while paused.
 
+Implemented in M4 (the warning half of the rule): the frame-edge arrow in the missing car's colour, the red vignette on
+the frame edges, and the standings' `OFF FRAME` drain bar that flashes from 0.15 s. The elimination itself landed in
+**M5**: `sim/visibility.ts` eliminates at `oov ≥ grace` with reason `offscreen`, and the 0.3 s field freeze now runs on
+leader changes (`sim/elimination.ts`), an airborne leader and every elimination (`sim/state.ts`). The warning tone lands
+in **M7**.
+
 ### 5.5 Catch-up assist (trailing humans)
 Purpose: the fixed-zoom rule punishes falling behind, so a trailing human gets a small, **visible** boost
 that helps them use their 3 s of grace to get back on screen instead of letting the gap snowball.
@@ -190,6 +197,13 @@ that helps them use their 3 s of grace to get back on screen instead of letting 
   slipstream streak. This is a stated, legible assist, not hidden rubber-banding.
 - Practical effect: at full assist a trailing car closes on the leader by roughly **0.25–0.35 m/s**, so the
   ~0.7 m that puts a car out of frame is recoverable in ~2 s — enough to survive, not enough to win.
+
+**Implemented in M5** (`src/sim/assist.ts` for the target, hysteresis and ramps; applied in `stepCar`). Measured
+(`tools/combat-report.ts`): full assist takes top speed 2.00 → **2.30 m/s** (+15.0 %); the assist engages at the 0.55 m
+gap, holds its strength between 0.45 and 0.55 m instead of flickering, ramps in over 0.4 s and out over 0.6 s, and a
+scripted trailing car climbs from 0 to peak 1.00 assist while a gap opens to 1.4 m — and still finishes the heat. The
+standings `ASSIST` chip and the slipstream streak are in (`ui/hud.ts`, `render/carMesh.ts`). Bots get the driver-layer
+equivalent instead: `assist.frameKeep` eases an off-frame bot's *pace target* (§9), never sim dynamics.
 
 ---
 
@@ -243,52 +257,84 @@ data-driven so the layout can be retuned without touching code.
   if CP1→CP2→CP3→CP4→finish were all crossed in order. Missing a gate flashes a red CP chip and
   `MISSED GATE`; the lap does not count until the gate is crossed in the correct direction. Driving
   backwards through a gate does not count and shows `WRONG WAY`.
-- Track length ≈ 15.5 m; each of the 4 sectors ≈ 3.5–4.5 m.
-- **Measured in M2** (`tools/track-report.ts`): the current loop is **9.67 m** with a sharpest corner of
-  4.1 m⁻¹ (1.26 m/s flat out, against a 2.00 m/s top speed). A circuit that stays drivable on a 3.6 × 2.5 m
-  desk without hairpins tops out near 10 m, so the §7.1 length has to come from the interior work in M4 — props
-  and the two shortcuts — or from more laps. Tightening corners is not an option: at ~5 m⁻¹ the car can no
-  longer clear a corner above walking speed.
+- **How M3 implements it** (`src/sim/racing.ts`, `Track.gates` in `src/sim/track.ts`):
+  - A crossing is the car's step segment intersecting the **gate segment between its ends**, not its infinite
+    extension, combined with a per-car per-gate side memory. Both are needed: on a closed loop a car crosses a
+    gate line's extension on the far side of the desk constantly, and side memory alone reports those as crossings.
+    A car parked exactly on a line does not re-trigger it every step.
+  - Gates are laid out evenly and then **slid onto the straightest road nearby** (≤ 0.5 m of search, judged over
+    0.45 m of arc). A gate stretched across the outside of a corner, or across a chicane apex, is one the fast line
+    through that corner drives around — losing a lap for driving a corner well is a bug a player cannot see. Gate
+    curvature is 0.05–2.05 m⁻¹ while the corners themselves reach 4.1 m⁻¹.
+  - Each gate line is **clamped flush to the desk edge** wherever the lane runs beside one, so a gate can never be
+    driven around. With `race.gateHalfSpan = 0.45` the line reaches the outside wall, and the only way to skip a
+    checkpoint is to cut across the interior of the desk.
+  - The grid sits behind the start/finish line, so crossing it the first time **arms** lap 1 instead of completing it.
+  - A cut lap is void, not punished: progress keeps counting, the gates owed are remembered, and the HUD flags
+    `MISSED GATE` (`WRONG WAY` for a backwards crossing, which otherwise does nothing).
+- Track length target ≈ 15.5 m; each of the 4 sectors ≈ 3.5–4.5 m.
+- **Measured in M4** (`npm run lab -- tools/track-report.ts`): the serpentine lap is **13.21 m**, its sharpest corner
+  2.94 m⁻¹ (1.49 m/s flat out against a 2.00 m/s top speed), and the four gates sit on road curved < 1.2 m⁻¹.
+  Doubling back through 180° hairpins is what bought the extra 3.5 m over the M2 loop, not sharper corners: tightening
+  past ~4.5 m⁻¹ leaves a corner the car cannot take above walking speed. §7.2 records why the last 2 m did not come
+  from a shortcut road, and `race.laps` (§14) is the switch that covers the gap.
 
-### 7.2 Desk layout (schematic)
+### 7.2 Desk layout (as built in M4)
+
+Four lanes run the length of the desk and double back at the ends: a serpentine, because doubling back is the only way
+to fit a ~13 m lap on a 3.6 × 2.5 m desk without a corner sharper than ~3 m⁻¹ (see the §7.1 measurement and §17).
+
+| z | Lane | Travel | Joined by |
+|---|---|---|---|
+| −1.05 | 1 · far straight: notebook road, then the ink spill | east | Turn 1 (r 0.57) → hairpin A (r 0.34) |
+| −0.37 | 2 · interior straight | west | hairpin A → hairpin B (r 0.34) |
+| +0.31 | 3 · interior straight: book-bridge jump, ruler bridge, pen rails | east | hairpin B → hairpin C (r 0.34) |
+| +0.99 | 4 · near straight: eraser chicane | west | hairpin C → Turn 6 (r 0.5) |
+| x −1.55 | left link: start/finish line with the grid behind it | toward the far edge | Turn 6 → Turn 1 |
 
 ```
-                        far edge (z = -1.25)  ───────────── open drop ─────────────
-        ┌──────────────────────────────────────────────────────────────────────────────┐
-        │   [stapler]                CP3 ─┄┄┄┄┄                [book stack ▮▮]         │
-        │        ╲            ╭──────────────────╮                     ╱               │
-        │         ╲      ╭────╯   FAR STRAIGHT   ╲____   hairpin     ╱                │
-        │  [pens]  ╲____─╯  (notebook road)        ╲_______________─╯                 │
-  open  │               CP2 ┄┄┄┄┄┄┄                                    [tape dispenser]│ open
-  drop  │        ▲ book-bridge ramp 0.25 m long, 18°  ═══ ruler bridge ═══            │ drop
-  (x=-1.8)│      │ shortcut A: jumps the pen gap, 0.5 m landing zone    0.09 m wide   │ (x=+1.8)
-        │   [notebook stack ▮]      ╲                                    / [eraser block]│
-        │                            ╲   PEN RAIL CHUTE (shortcut B)    /              │
-        │        [pencil sharpener]   ╲_______________________________╱   [ink spill]  │
-        │                 CP1 ┄┄┄┄┄┄┄                 ╲                               │
-        │   ═══════ START / FINISH ═══════       eraser chicane  ╲___                 │
-        └──────────────────────────────────────────────────────────────────────────────┘
-                        near edge (z = +1.25)  ───────────── open drop ─────────────
-   camera looks from the near-left corner: near edge = bottom of screen, far edge = top.
+                     far edge z = −1.25  ───────── open drop ─────────
+  ┌──────────────────────────────────────────────────────────────────┐
+  │ start ▓▓▓ ─► lane 1 (notebook, ink) ────────►  ╭──╮             │
+  │   ▲ CP0                                  CP1 ┄┄╯  ╲ hairpin A   │  apex x +1.36,
+  │   │                                            [book stack]     │  book stack on the chord
+  │ Turn 1 (r 0.57)         lane 2 ◄──── CP2 ┄┄┄╰──╯               │
+  │   │        hairpin B ╮ apex x −0.96, stapler on the chord      │
+  │   ╰── lane 3 ─ CP3 ┄┄[ ramp ⤢ pencils ═ ruler + pen rails ]─╮  │
+  │                                        lane 4 ◄──[erasers]╯ ╰─╯  │  hairpin C apex x +1.36,
+  │ Turn 6 (r 0.5) ◄──────────────────────── CP4 ┄┄ [tape dispenser] │  tape dispenser on the chord
+  └──────────────────────────────────────────────────────────────────┘
+                     near edge z = +1.25  ───────── open drop ─────────
 ```
 
-The whole desk perimeter is an **open drop**: overextending a corner sends a car off the table. The only
-protective features are props (book stacks, tape dispenser, eraser blocks) placed at three corners as
-"shoulders", deliberately leaving the fast corners lethal.
+The whole desk perimeter is an **open drop**: overextending a corner sends a car off the table (live since M5 —
+`edgeMode 'lethal'`, §8.6; bumper rails until then). Camera looks from the near-left corner: near edge = bottom of screen, far edge = top. The only protective
+features are props — the book stack, the stapler and the tape dispenser, each sitting on the
+**chord** its hairpin bulges off. That is what makes a hairpin cuttable-but-not-free: the legal line clears them by
+~0.15 m at the apex, and only a car that cuts across the mouth of the hairpin hits them.
+
+**Shortcuts.** Both §7.3 shortcuts exist and both are lines through lane 3 rather than separate roads. The desk leaves
+one interior band, 0.26–0.5 m wide, and every pair of adjacent lanes runs in *opposite* directions, so a branch road
+between them has to perform the 180° reversal it was meant to skip; and at 1.8 m/s the §14 ramp tunables give a jump
+~0.55 m of range, which cannot span the 1.07 m of a hairpin. Widening the lane gap from 0.68 m to ~0.78 m (making
+hairpin B r 0.39) is the change that would free enough room for a second road — an open question (§19.2), not an M4
+decision.
 
 ### 7.3 Zones
 
 | # | Zone | What it is | Purpose |
 |---|---|---|---|
-| 1 | **Grid & Near Straight** | 1.4 m straight along the near edge, start/finish tape at x ≈ −0.90 | Clean start, first shoving opportunity |
-| 2 | **Eraser Chicane** | 3 rubber-eraser blocks forming an S over the straight | Slows the pack into Turn 1, springy bumps |
-| 3 | **Stapler Corner** | 90° right-hander, stapler as an inside wall | Corner exit speed decides the lead |
-| 4 | **Pen Rail Chute** (shortcut B) | Two parallel pens form a 0.30 m wide fast lane, 1.1 m long | High-risk shortcut; sides are bare desk, one mistake = off table |
-| 5 | **Book Bridge & Jump Gap** (shortcut A) | Notebook ramp launches a 0.45 m gap over scattered pencils, landing on a ruler | The map's signature jump; skipping it costs ~2 m of distance |
-| 6 | **Ruler Bridge** | 0.75 m steel ruler laid flat, 0.24 m wide, 5 mm above the desk, rails | Fast narrow lane; cars can clip a rail and be deflected |
-| 7 | **Far Straight** | 1.6 m straight along the far edge, CP3 mid-way | Where trailing cars fall out of frame |
-| 8 | **Hairpin** | 180° turn around a book stack at the far-right corner | Overtake point + highest off-table risk |
-| 9 | **Ink Spill** | 0.4 m low-grip puddle on the racing line entering the near corner | Punishes throttle-out-of-corner |
+| 1 | **Grid & left link** | 0.97 m straight against the left edge, start/finish band at z = +0.49, grid parked behind it | Clean start, first shoving opportunity |
+| 2 | **Turn 1** | 90° right-hander of radius 0.57 m into the far straight | The lap's easiest corner: the entry sets up lane 1 |
+| 3 | **Far straight** (lane 1, 1.9 m) | Notebook road (grip +15 %, 8 mm step up), then the ink spill (grip −55 %) near its end | CP1. Flat out, then a commitment test: the spill arrives where the corner has just been taken wide open |
+| 4 | **Hairpin A** (r 0.34 m) | 180° around the desk's far-right corner, apex x = +1.36, book stack on its chord | The lap's sharpest corner, and the shortcut that is not free: cut the chord and you hit the books |
+| 5 | **Interior straight west** (lane 2, 1.6 m) | Bare desk, CP2 at its east end | Where a hairpin exit is paid for, and where a car that ran wide comes back |
+| 6 | **Hairpin B** (r 0.34 m) | 180° at the desk's left middle, apex x = −0.96, stapler on its chord | The only *left* turn on the lap; a paper ball waits in the dead pocket outside it |
+| 7 | **Book Bridge & Jump Gap** (lane 3, west end) | Book ramp (24°) launches a 0.5 m gap over a pencil pile, landing on the ruler bridge | Shortcut A: the line that skips the slow bit. Below `props.launchThreshold` it is a bump, above it a jump |
+| 8 | **Pen Rail Chute** (lane 3, 1.06 m) | Steel ruler laid flat (grip +25 %, 12 mm high) with a plugged pen along each side | Shortcut B: the fast, narrow line into hairpin C. Clipping a pen keeps 94 % of the speed and flicks the nose |
+| 9 | **Hairpin C** (r 0.34 m) | 180° at the desk's right middle, apex x = +1.36, tape dispenser on its chord | Overtake point. Entry speed comes from the chute, so it punishes a missed line |
+| 10 | **Eraser chicane** (lane 4) | Three rubber eraser blocks alternating sides of the centreline, before Turn 6 | Springs the pack apart, springy bumps, grip +35 % on the blocks |
+| 11 | **Turn 6** (r 0.5 m) | 90° right-hander back onto the left link | Last corner, and the one a cut across the near-left corner would skip (not built — see §7.2 shortcuts) |
 
 ### 7.4 Props
 
@@ -309,23 +355,61 @@ protective features are props (book stacks, tape dispenser, eraser blocks) place
 | Crumpled paper, pencil case | `soft` | Deformable-looking soft obstacle: restitution 0.15, absorbs 40 % of impact speed, can be pushed a little |
 | Paper aeroplane | `debris` | Light, flies when hit; decorative chaos only, never blocks the road |
 
-### 7.5 Prop data format
+**Built in M4** (line-up in §7.5.1): notebook ramp, book stacks, notebook road, ruler bridge + pen rails, stapler, tape
+dispenser, eraser blocks, ink spill, paper ball / pencil case. Not built: ruler seesaw and loose pens as `roller`s — the
+`dynamic` behaviour of §8.7 — and the paper aeroplane. "Cars can mount a pen rail if fast" is not implemented either:
+clipping a rail costs speed and steering (§8.5), which is the behaviour that matters for racing.
+
+### 7.5 Prop data format (as implemented in `src/sim/props.ts`)
 
 ```ts
+type PropKind = 'solid' | 'ramp' | 'surface' | 'bumper' | 'rail' | 'soft' | 'debris';
+
 interface PropDef {
   id: string;
-  kind: 'ramp' | 'solid' | 'roller' | 'surface' | 'bumper' | 'soft' | 'debris' | 'rail';
-  pos: [number, number];            // desk-space x,z
-  rot: number;                      // yaw radians
-  size: [number, number, number];   // L × W × H metres
-  height?: number;                  // surface top height above desk
-  angle?: number;                   // ramp angle (radians)
-  gripMul?: number;                 // surface grip multiplier
-  restitution?: number;             // collision bounciness
-  dynamic?: boolean;                // movable (rollers, seesaws)
-  shortcut?: boolean;
+  kind: PropKind;                  // what the physics does with it
+  model: 'bookStack' | 'stapler' | 'tapeDispenser' | 'notebook' | 'ruler' | 'eraser'
+       | 'inkSpill' | 'penRail' | 'ramp' | 'pencilPile' | 'paperBall' | 'pencilCase';  // what the render layer builds
+  pos: [number, number];           // desk-space x,z
+  rot: number;                     // yaw radians, sim heading convention: forward = (sin h, −cos h)
+  size: [number, number, number];  // L along the prop's own forward axis × W across it × H above the desk
+  gripMul?: number;                // surface grip multiplier while a car stands on it (§8.3)
+  restitution?: number;            // overrides the per-kind default (§8.5)
+  angle?: number;                  // ramp slope radians; its lip stands L·tan(angle) above the desk
 }
 ```
+
+Two changes from the first draft of this section. A prop's **top face is `size[2]`** (a ramp's is a function of where on
+it you stand), so there is no separate `height`. And `model` is separate from `kind`: the physics cares that a thing is
+a `soft` obstacle, the renderer cares that it is a crumpled paper ball. `dynamic` and `roller` are still unwritten —
+§8.7 lands in **M6** — and `shortcut` is gone, because on this map a shortcut is a *line* through a sector rather than a
+different prop (§7.2).
+
+Defaults, so a prop can be authored as one line: restitution by kind — solid 0.35, ramp 0.2, bumper 0.55, rail 0.2
+(a rail you clip scrubs speed and kicks the nose, it does not throw you back into the road), soft 0.15, surface and
+debris 0.
+
+### 7.5.1 The Classroom Table line-up
+
+| id | kind | size (L×W×H m) | where it stands | what it does |
+|---|---|---|---|---|
+| `books-far` | solid | 0.30 × 0.24 × 0.13 | chord of hairpin A | the wall the hairpin turns around; cuts pay for it |
+| `stapler` | solid | 0.26 × 0.19 × 0.075 | chord of hairpin B | same, on the lap's only left turn |
+| `tape-dispenser` | solid | 0.26 × 0.22 × 0.09 | chord of hairpin C | same |
+| `notebook-road` | surface | 1.08 × 0.34 × 0.008 | lane 1 west half | grip 1.15, an 8 mm step up and down |
+| `ink-spill` | surface | 0.40 × 0.30 × 0 | lane 1 east end, on the racing line | grip 0.45: understeer, weaker throttle, weaker brakes |
+| `book-ramp` | ramp | 0.30 × 0.42, 24° | lane 3 west end | launches above 1.1 m/s along its slope |
+| `pencil-pile` | debris | 0.33 × 0.18 | in the gap the jump is meant to clear | never blocks the road |
+| `ruler-bridge` | surface | 0.85 × 0.42 × 0.012 | lane 3 | grip 1.25, and the landing strip for the jump |
+| `ruler-rail-far/near` | rail | 0.62 × 0.02 × 0.026 | the bridge's east half, along each edge | keeps 94 % of speed, `railKick` 1.9 rad/s of yaw |
+| `eraser-1..3` | bumper | 0.14 × 0.11 × 0.022 | lane 4, alternating sides of the centreline | restitution 0.55, grip 1.35 on top |
+| `paper-ball` | soft | 0.20 × 0.20 × 0.06 | dead pocket outside hairpin B | absorbs the hit; where a corner gone wrong ends up |
+| `pencil-case` | soft | 0.24 × 0.12 × 0.045 | dead pocket outside hairpin C | same |
+
+The layout rules, all guarded by `tests/props.test.ts` and printed by `tools/layout-check.ts`: every blocking prop
+keeps a car's width clear of the centreline everywhere on the lap, stands fully on the desk, is out of every gate
+line, and leaves the grid empty. Blocking props stand on hairpin chords; runoff stands in the dead pockets; only
+surfaces stand on the lane.
 
 ### 7.6 Safe Desk mode
 
@@ -372,6 +456,8 @@ interface Car {
 ```
 
 ### 8.3 Car dynamics (per 1/120 s step)
+
+*As implemented in `src/sim/car.ts`, with one correction found while measuring the M4 hairpins.*
 1. **Longitudinal**: `vLong += (throttle × accel − brake × brakeForce × sign(vLong) − drag × vLong) × dt`.
    Clamped to `[−maxReverse, topSpeed]`, `maxReverse = 0.6 m/s`.
 2. **Steering**: `yawTarget = steer × maxYawRate × speedFactor` where
@@ -390,6 +476,15 @@ interface Car {
    bounce), and grip is reduced to 65 % for 0.25 s (landing wobble).
 5. **Bump surfaces**: eraser blocks add `y += 0.002 × sin(phase)` and a matching tiny grip flutter.
 
+**Measured corrections (M4, `src/sim/car.ts`).** Corner speed is `v_max = min(√(maxLateralAccel × r), maxYawRate × r)`:
+grip is not the only limit. A 0.34 m hairpin's grip-limited line is 1.49 m/s, and holding that line needs 4.4 rad/s of
+yaw rate — which is why `car.maxYawRate` is 4.4 and `yawResponse` 14 rather than the 2.6 / 12 this section originally
+implied. Under that ceiling a car does not scrape the inside of a hairpin, it understeers straight into the desk edge.
+Landing numbers are `props.landingBounce` 0.3 above `props.landingBounceSpeed` 1.2 m/s, and grip × `props.landingGripMul`
+0.6 for `props.landingGripTime` 0.5 s. A grounded car that runs off a ledge taller than `props.stepDownHeight` (0.03 m)
+falls rather than snapping down: an 8 mm notebook page is a step, a 13 cm book stack is a cliff. Item 5 is not
+implemented; eraser blocks are flat with a grip pad.
+
 ### 8.4 Ramps and jumps
 - Ramps are authored as height fields; `surfaceHeight(x,z)` is resolved from the prop list (topmost
   surface under the car's support quad wins).
@@ -400,6 +495,14 @@ interface Car {
   out) but **does** collide with tall solids (book stacks) and rails.
 - Landing on a solid edge or the desk with a sideways velocity skids the car (temporary low grip), which
   is a key way jumps become risky.
+
+**As implemented (M4, `src/sim/props.ts`).** A ramp's height is a function of where on it the car stands
+(`ramp.pos`, `ramp.size[0]`, `ramp.angle`), so driving up one is a climb and its lip is `L × tan(angle)`. Launch is
+tested on the *crossing* — the car's step segment must pass outward through the lip along the ramp, which is why
+driving into a ramp side-on is not a jump. At 1.8 m/s down the 24° book ramp the measured flight is 0.55 m, landing on
+the ruler bridge past the pencil pile. Airborne the car keeps `props.airTraction` 0.15 of its grip and `props.airSteering`
+0.3 of its steering — enough to save a jump, not enough to steer in the air — and it clears any prop whose top is
+`props.clearance` (0.05 m) below it, which is how a jump flies over pencils while a book stack still stops it.
 
 ### 8.5 Collisions
 - Shapes: cars and solid props are **oriented rectangles** (SAT test, minimum translation vector);
@@ -419,6 +522,32 @@ interface Car {
   scrape: position clamped, normal velocity killed, no bounce, no stun. Without this split a car holding a line
   against a rail sits in permanent hit stun, and the contact counter becomes meaningless.
 
+**Car against stationery (implemented in M4).** Same split, applied to props (`resolvePropContacts`): a book stack
+stops, bounces and stuns; leaning on it at 0.14 m/s scrapes with no stun; a crumpled paper ball absorbs nearly all of
+it (restitution 0.15, keep 0.75); a **rail** is the opposite of a wall — `props.railSpeedKeep` 0.94 of the speed is left
+intact and `props.railKick` 1.9 rad/s is added to yaw rate on the side the clip landed on, so clipping a pen flicks the
+nose off the line rather than stopping the car. Shapes are oriented rectangles resolved by SAT, iterated twice per step
+so a car pushed out of one prop and into another ends up outside both.
+
+One correction worth recording, because it was a real bug rather than a tuning choice: the push distance along a
+separating axis is the smaller of the *two ways out* (`car.max − prop.min` back, or `prop.max − car.min` onward), not
+the length of the overlap interval. Measuring the overlap looks the same when two boxes partially overlap and is wrong
+when one sits wholly inside the other's span on an axis — the push comes out too short to separate them, and a fully
+contained box looks cheapest to escape *sideways*, so a car driving into the face of a book stack was slid out along its
+length instead of bounced back off it.
+
+**Car against car (implemented in M5, `src/sim/collision.ts`).** Equal masses, impulse along the contact normal,
+restitution `collision.restitutionCar` 0.35, `collision.maxPairsPerStep` 4 pairs per step iterated twice. The contact
+normal is *the way out the cars are closing on* — a head-on squeeze resolves head-on instead of sliding off each other's
+noses sideways, and when nothing is closing the cheapest untangle takes over. Measured (`tools/combat-report.ts`): a
+1.8 m/s shove into a parked car throws it out at **1.94 m/s** while the pusher follows through at 0.59 m/s (the shove
+bonus lands on the shoved car only — that asymmetry is the tactic); the same contact at 1.0 m/s is a plain bounce
+(0.68 / 0.33 m/s); below `desk.minContactSpeed` 0.35 m/s a rival is only leaned on — separated, closing velocity killed,
+nobody stunned. A shove aimed at an edge works end to end: contact at 0.20 s, the victim carried past the support line,
+eliminated 0.42 s later (`FELL OFF TABLE`).
+
+Still not implemented: the visual/audio contact effects (M6–M7).
+
 ### 8.6 Falling off the table
 - Support test: sample 6 points (4 wheel contacts + front/rear centre). If **0** points are over the desk
   *and* over the current surface, the car becomes `falling`: no grip, no steering, `vy` from gravity, and
@@ -431,6 +560,17 @@ interface Car {
 - In **SAFE DESK** mode the support test instead triggers `rescue()`: the car is re-projected onto the desk
   0.06 m inside the edge, `vLong × 0.8`, `gripMul × 0.7` for 0.4 s, no vertical drop. The state `rescued`
   is separate from `teetering` and never eliminates a car.
+
+**Implemented in M5** (`src/sim/fall.ts`, live under `edgeMode 'lethal'`). The 6-sample support test (4 wheel corners +
+both axle centres) decides grounded / teetering / falling: at 1–2 samples the car teeters and drives at
+`fall.teeterGripMul` 0.5 grip, and tips out on one real contact — a rival's shove or a prop bounce — or on continued
+outward motion above `desk.minContactSpeed`; at 0 samples it falls with its momentum untouched (no grip, no steering)
+under `props.gravity` while a `fall.tumbleSpin` 3.2 rad/s² tumble builds. Past `fall.eliminateY` −0.30 m the car is
+eliminated (`FELL OFF TABLE`), its wreck snapped onto `desk.floorY` −0.75 m so the reason stays visible, and every
+elimination freezes the whole field's out-of-view clocks for 0.3 s (§5.4). `resolveVertical` closes the corresponding
+loophole: a car with no support sample on the desk has no ground under it, so a jump that flies past the edge drops into
+the void instead of landing on an invisible plane. The `rescue()` rule above stays with SAFE DESK in **M6**; the warning
+rattle SFX lands with the audio pass in **M7**.
 
 ### 8.7 Dynamic props
 - Rollers (pens/pencils) carry `vel`, `angularVel`, and are driven by friction: `angularVel` must match
@@ -462,6 +602,11 @@ Bots exist so the game is playable solo and so camera/elimination rules can be t
   drive out of shot. Human-vs-human races have no such protection.
 - Bots do **not** receive the catch-up assist from §5.5. Their frame-keeping easing is their equivalent,
   and it caps their target speed rather than adding grip/speed, so a bot can never become unbeatable.
+
+**Implemented in M5** as the driver layer's first slice (`src/sim/driverAssist.ts` `frameKeepScale`, tunables
+`assist.frameKeep.behindMul` 1.12 / `aheadMul` 0.80): an off-frame bot multiplies its own pace *target* — up when it is
+behind the car the camera is following, down when it has run ahead of the frame — and the sim dynamics are untouched.
+The awareness/aggression rules above grow on top of this in **M6**.
 - Bots are slotted into any unclaimed slot. Slot order P1 → P4 fills from the lowest free slot.
 
 ---
@@ -490,6 +635,22 @@ no imported sprite art, so the entire visual pass is code.
   ghost trail, and a warning stripe vignette in a car's colour when that car's out-of-view timer is high.
 - **Off-frame indicators**: a chunky arrow pinned to the inside edge of the frame at the missing car's
   projected direction, plus a shrinking timer ring on the arrow.
+
+**Built as of M4**: the desk (grain, chamfer, hazard stripe, void below), the taped racing line, dashed checkpoint
+tapes, the chequer start/finish band, chevron kerbs laid in the runoff outside every corner tighter than 0.5 m, the car
+models and liveries with camera-facing livery chips carrying each car's standings position, and the whole stationery
+line-up built from primitives with ink outlines, drag wear and blob shadows (§7.5.1) — including a ramp you can see is
+a ramp, a ruler with etched marks, and ink that reads as a puddle rather than as a boulder. The feedback layer is in
+too: scrub marks laid along a slide, landing and impact puffs, an out-of-view vignette on the frame edges, and a
+pulsing arrow pinned to the frame edge pointing at each car that is off frame.
+**Not built yet**: impact *sparks* (a hit currently reads as a puff), the fading "out" ghost trail, the timer ring on
+the off-frame arrow, and the per-car livery decals — all M5+ once there is something worth signalling.
+
+**Kerbs are guarded like geometry, not like decoration** (`src/render/kerbMesh.ts`, `tests/kerbs.test.ts`,
+`tools/kerb-report.ts`). A chevron is only drawn where it tells the truth about the driveable desk: outside the arc it
+kerbs (read off the circumcentre of the path, not off a turn sign), at least 0.235 m from any lane centreline, clear of
+every prop, and wholly inside the desk. The kerb colour alternates red/white along the run, and the chevrons point the
+way the car has to go round the corner.
 
 ## 11. Audio
 
@@ -535,6 +696,25 @@ Keyboard conflict guard: both halves can't be the same key set; `I J K L` is off
 **Pause**: Resume / Restart race / Back to setup.
 
 **Results table**: positions, gaps, laps, best lap, out reasons, and `RACE AGAIN` / `CHANGE PLAYERS`.
+
+Implemented in M3: the standings list shows `lap x/y`, the **metre and second gap** to the top of the standings,
+`LEADER`, `FINISHED n` / `OUT · reason`, the `OFF FRAME` drain bar, and the `MISSED GATE` / `WRONG WAY` flags; the
+results panel lists finishing time, gap to winner in seconds, and best lap.
+The red CP chip (§12) is now the standings' **gate chip strip**: each live car carries one chip per checkpoint gate —
+filled once crossed, outlined while it is the gate that car owes, and red for any gate this lap skipped. The
+sim records which gate was skipped in `car.missedGates` (§7.1), so the chip goes red on the gate that was actually
+missed rather than on whichever one the HUD guessed.
+Two of the identification and warning layers are in-world rather than DOM, because they have to sit in the frame the
+player is looking at: a livery chip carrying the standings number floats over every car (drawn on top, so a prop cannot
+hide it), and a pulsing arrow pins to the frame edge pointing at each car that is off frame while the frame edges take on
+the out-of-view red as the worst live car's clock runs. Neither plots the loop, so the no-minimap rule holds: an arrow
+says *a car is off frame that way*, not where anybody is on the track.
+
+Implemented in M4: the telemetry panel reads what the car is standing on (`standing notebook-road`, `standing
+ink-spill`), its height above the desk in cm, `AIRBORNE`, and counts `stationery hits` and `jumps` per heat. This is
+the transparency panel that makes a surface change visible rather than felt-only. Since M5 it also flags `TEETERING`
+(1–2 support samples left, §8.6) and counts `car hits` and `falls` per heat, and the standings carry the §5.5 `ASSIST`
+chip in the car's own colour — combat and assist are legible on screen, not implied.
 
 ---
 
@@ -596,26 +776,35 @@ window resizing mid-race changes fairness — resizing during a race is blocked 
 | `car.accel` | 3.20 m/s² | throttle |
 | `car.brake` | 5.00 m/s² | braking |
 | `car.maxReverse` | 0.60 m/s | reverse cap |
-| `car.maxYawRate` | 2.60 rad/s | steering authority at 0.8 m/s |
-| `car.yawResponse` | 12 /s | how fast yaw reaches target |
+| `car.maxYawRate` | 4.40 rad/s | steering authority at 0.8 m/s — raised from 2.60 in M4: a 0.34 m hairpin's grip-limited line needs 4.4 rad/s (§8.3) |
+| `car.yawResponse` | 14 /s | how fast yaw reaches target (was 12) |
 | `car.baseGrip` | 6.5 /s | lateral velocity damping |
 | `car.maxLateralAccel` | 6.5 m/s² | corner speed limit (used by bots too) |
 | `car.slipRatio` | 0.30 | slide threshold vs speed |
 | `car.drag` | 0.55 /s | coast-down |
 | `car.hitStun` | 0.40 s | steering authority reduction after a hit |
-| `desk.edgeMode` | `walls` | M2 placeholder bumpers; `lethal` lands in M5, `safe` is SAFE DESK in M6 |
+| `desk.edgeMode` | `lethal` | spec default since M5 (§8.6); `walls` is kept as the containment test harness, `safe` is SAFE DESK in M6 |
 | `desk.edgeRestitution` | 0.35 | bounce off a desk edge |
 | `desk.edgeSpeedKeep` | 0.80 | speed kept after an edge impact |
 | `desk.minContactSpeed` | 0.35 m/s | below this an edge contact is a scrape, not an impact (§8.5) |
 | `desk.gridClearance` | 0.02 m | extra clearance so a car parked on the grid is fully on the desk |
 | `collision.restitutionCar` | 0.35 | car↔car bounciness |
 | `collision.shoveSpeed` | 1.20 m/s | threshold for the shove bonus |
-| `collision.shoveMul` | 1.60 | momentum multiplier above the threshold |
-| `jump.gravity` | 6.5 m/s² | gamey gravity |
-| `jump.launchThreshold` | 1.10 m/s | minimum speed to leave a ramp |
-| `jump.launchGain` | 1.30 | vertical launch multiplier |
-| `jump.airborneClearance` | 0.05 m | prop height ignored while airborne |
+| `collision.shoveMul` | 1.60 | momentum multiplier above the threshold (applied to the shoved car only) |
+| `collision.maxPairsPerStep` | 4 | contact pairs resolved per step, iterated twice (§8.5) |
+| `props.gravity` | 6.5 m/s² | gamey gravity |
+| `props.launchThreshold` | 1.10 m/s | minimum speed to leave a ramp lip |
+| `props.launchGain` | 1.30 | vertical launch multiplier, `speed × sin(slope) × gain` |
+| `props.clearance` | 0.05 m | a car this far above a prop's top face is over it, not into it |
+| `props.stepDownHeight` | 0.03 m | ledge height above which a grounded car falls instead of snapping down |
+| `props.landingBounceSpeed` / `landingBounce` | 1.2 m/s / 0.3 | landing faster than this bounces |
+| `props.landingGripMul` / `landingGripTime` | 0.6 for 0.5 s | grip penalty after a landing (§8.3) |
+| `props.airTraction` / `airSteering` | 0.15 / 0.3 | grip and steering authority while airborne |
+| `props.railSpeedKeep` / `railKick` | 0.94 / 1.9 rad/s | what clipping a pen rail costs, and how hard it flicks the nose (§8.5) |
 | `fall.eliminateY` | −0.30 m | elimination height |
+| `fall.teeterMaxSupport` | 2 | support samples (of 6) at or below which a car teeters (§8.6) |
+| `fall.teeterGripMul` | 0.5 | grip multiplier while teetering (§8.6) |
+| `fall.tumbleSpin` | 3.2 rad/s² | angular acceleration while falling (§8.6) |
 | `oov.grace` | 3.00 s | out-of-view budget |
 | `oov.drain` | 1.00 /s | drain while out of frame |
 | `oov.recover` | 2.00 /s | recovery while in frame |
@@ -627,11 +816,13 @@ window resizing mid-race changes fairness — resizing during a race is blocked 
 | `camera.lookahead` | 0.35 s, max 0.25 m | lead-of-the-leader |
 | `camera.followOmega` | 7 /s | target smoothing |
 | `camera.leaderHysteresis` | 0.12 m for 0.4 s | anti-thrash |
-| `desk.safeEdges` | false | `SAFE DESK` mode when true (§7.6) |
 | `rescue.speedMul` | 0.80 | speed kept after a desk-edge rescue |
 | `rescue.gripMul` | 0.70 | grip multiplier for 0.4 s after a rescue |
-| `laps.default` | 4 | 1 / 4 / 8 selectable (4 ≈ 60 s at the 15.5 m target; ≈ 40 s on the 9.7 m M2 loop) |
+| `race.laps` | 4 | 1 / 4 / 8 selectable (4 ≈ 60 s at the 15.5 m target; ≈ 40 s on the 9.7 m M2/M3 loop) |
 | `race.timeCap` | 120 s | beyond this, live cars are scored `DNF (time)` |
+| `race.checkpoints` | 4 | gates between the start/finish line and the lap count; each is slid onto straight road |
+| `race.gateHalfSpan` | 0.45 m | half-width a gate line wants from the centreline, clamped flush to the desk edge (§7.1) |
+| `race.flashTime` | 1.2 s | how long `MISSED GATE` / `WRONG WAY` stays on screen |
 | `assist.gap` | 0.55 m | gap behind the leader that starts the assist |
 | `assist.ramp` | 0.90 m | gap at which the assist reaches full strength |
 | `assist.speedMul` | 1.15 | top-speed multiplier at full assist |
@@ -639,9 +830,16 @@ window resizing mid-race changes fairness — resizing during a race is blocked 
 | `assist.gripMul` | 1.10 | grip multiplier at full assist |
 | `assist.offFrameBonus` | +0.5 | assist strength added while out of frame |
 | `assist.releaseBand` | 0.45 m | assist switches off inside this gap |
+| `assist.rampInTime` / `rampOutTime` | 0.4 / 0.6 s | assist ramp times (§5.5) |
+| `assist.frameKeep.behindMul` / `aheadMul` | 1.12 / 0.80 | bot anti-camera easing: pace-target multipliers for an off-frame bot behind / ahead of the camera leader (§9) |
 | `keyboard.attack/release` | 0.12 / 0.08 s | digital input smoothing |
 | `bot.lapTarget` | 15 s | tuning target |
 | `bot.aggression` | 0.35 | bump bias |
+
+**Not in `config.ts`**, on purpose: the render layer's art settings — the kerb band and chevron spacing
+(`render/kerbMesh.ts`), the scrub-mark and puff pools (`render/fx.ts`), the position-chip and off-frame-arrow sizes
+(`render/carMesh.ts`, `render/frameMarkers.ts`). They change how the desk looks, never how a car behaves, so they are
+not part of the tuning surface.
 
 ## 15. Milestones (each one is playable)
 
@@ -650,20 +848,45 @@ window resizing mid-race changes fairness — resizing during a race is blocked 
 | **M0** | Scaffold | Vite + TS + Three.js, desk plane, fixed 3/4 ortho camera, 60 fps, resize contract in place | ✅ verified |
 | **M1** | One drivable car | Keyboard A drives with momentum, slides visibly, stays on the desk; telemetry overlay | ✅ verified |
 | **M2** | Two keyboard players + leader camera | WASD vs arrows, camera follows the progress leader with back bias and hysteresis | ✅ verified — delivered early: centreline, arc-length progress, standings with gaps, and the out-of-view timer (no elimination yet) all run in M2 |
-| **M3** | Track logic | 4 checkpoints, checkpoint-gated laps, race length (laps × time cap), standings with time gaps | next |
-| **M4** | Map props | Book ramps + jumps, ruler bridge, pen rails, eraser bumps, ink spill, solid obstacles — and the interior work that lengthens the lap from 9.7 m towards 15.5 m (§7.1) | |
-| **M5** | Combat + elimination | Car↔car shoving with shove bonus, teeter/fall-off-table, out-of-view grace + arrows, catch-up assist, elimination in standings | |
+| **M3** | Track logic | 4 checkpoints, checkpoint-gated laps, race length (laps × time cap), standings with time gaps | ✅ verified — 4 gates on straight road, clamped flush to the desk edge; 41 unit tests; 4-lap heats finish in ~30 s in the auto demo and a keyboard-driven car clears all four gates per lap (`tools/keysim-harness.js`) |
+| **M4** | Map props | Book ramps + jumps, ruler bridge, pen rails, eraser bumps, ink spill, solid obstacles — and the interior work that lengthens the lap from 9.7 m towards 15.5 m (§7.1) | ✅ verified — lap now **13.21 m** (four-lane serpentine, sharpest corner 2.94 m⁻¹), 69 unit tests, and a driven 4-lap heat on the furnished desk finishes in 36.2 s with 0 desk contacts, 0 prop hits and 8 jumps (`tools/heat-report.ts`). The polish pass is in too: kerb chevrons outside the tight corners, prop outlines and drag wear, car position chips, the standings' gate chip strip, scrub marks and puffs, off-frame arrows and the out-of-view vignette (§10, §12). Shortcuts exist as the two §7.3 lines rather than as extra roads — see §7.2 |
+| **M5** | Combat + elimination | Car↔car shoving with shove bonus, teeter/fall-off-table, out-of-view grace + arrows, catch-up assist, elimination in standings | ✅ verified — 103 unit tests, and `tools/combat-report.ts` measures each rule: shove at 1.8 m/s exits the victim at 1.94 m/s with the pusher following at 0.59 m/s (bonus on the shoved car only), 1.0 m/s is a plain bounce, 0.2 m/s separates without stunning; an edge shove eliminates 0.42 s after contact (`FELL OFF TABLE`, wreck snapped to the floor); an off-frame car is eliminated at the 3 s grace and the field freeze runs 0.3 s; assist engages at the 0.55 m gap and caps at +15 % top speed. A 4-lap bot heat on the lethal desk finishes 2/2 with 0 falls and 0 off-screen outs (`tools/heat-report.ts`). Off-frame arrows were already in from M4; assist chip and slipstream streak in the HUD/render |
 | **M6** | Game modes | Gamepad slots + hot-plug, bot slots, setup/pause/results screens, countdown, lap + desk-mode options, race-end rules and time cap | |
 | **M7** | Feel pass | Audio, blob shadows, particles, liveries/markers, full tuning pass, 4-player stress test, perf pass | |
 
 ## 16. Verification
 
-- **Unit tests** (Vitest) on pure sim: arc-length progress monotonicity; checkpoint/lap counting including
-  reversed traversal; SAT collision separation (no overlaps after resolution); out-of-view timer drain/
-  recover/pause; support test at desk edges; ramp launch height vs speed; **catch-up assist activation
-  band (on past 0.55 m, off inside 0.45 m, never for the leader)**; **safe-desk rescue keeps every car on
-  the desk over a 10-minute lethal-vs-safe soak**.
+- **Unit tests** (Vitest) on pure sim: 9 files, 103 tests — `car`, `track`, `props`, `visibility`, `racing`, `kerbs`,
+  `collision`, `fall`, `assist`. Arc-length
+  progress monotonicity; checkpoint/lap counting including reversed traversal and cut laps, and which gate a skipped lap
+  actually missed (`car.missedGates`); SAT collision separation
+  (no overlaps after resolution); out-of-view timer drain/recover/pause; **stationery line-up guards** (every blocking
+  prop keeps a car's width clear of the centreline, stands fully on the desk, out of every gate line, grid empty);
+  **surface grip** (desk 1.0 / notebook 1.15 / ruler 1.25 / ink 0.45, and the same corner attempt on ink turns 25 % less
+  of its velocity); **ramp launch height vs speed** and side-on non-launch; **hit vs scrape against props**, rail kick
+  vs wall stop, airborne clearance over a solid, and a full 4-lap furnished heat finishing clean; **kerb placement**
+  (every chevron outside the corner it kerbs, clear of every lane, clear of every prop, inside the desk);
+  **car↔car combat** (head-on squeeze resolves head-on, shove bonus only above `collision.shoveSpeed` and only on the
+  shoved car, leaned-on rivals separated but unstunned, fallen and gone cars take no part); **the support test and
+  falls** (6 samples, teeter at 1–2 with half grip, tipped by one hard contact or outward motion, gravity-only fall with
+  tumble, elimination at `fall.eliminateY` with the wreck snapped to the floor, jumps past an edge land on nothing);
+  **out-of-view elimination** (grace expiry with reason `offscreen`, recovery in time keeps a car racing, finished cars
+  immune, the field freeze after an out); **catch-up assist** (trigger 0.55 m / hold 0.45–0.55 m / release bands, ramp
+  in 0.4 s out 0.6 s, +15 % speed cap, steering authority provably untouched, leader and bots never assisted).
 - **Determinism test**: same seed + same scripted intents → identical final state after 15 s.
+- **Sim lab** (`npm run lab -- tools/<name>.ts`, `tools/lab-loader.mjs`): TypeScript harnesses that drive the *real*
+  sim from Node, so map and physics decisions are made on measurements instead of in the browser —
+  `heat-report.ts` (bare vs furnished heat, with combat counters), `combat-report.ts` (the M5 rules measured: shove,
+  edge shove, grace expiry, assist ramps and effect, a whole bot heat on the lethal desk), `layout-check.ts` (props vs lane, gate lines, grid), `lanes-report.ts`
+  (the lap as an arc map), `kerb-report.ts` (where the chevron kerbs land, and why a candidate was skipped),
+  `circuit-lab.ts` (a candidate circuit before it is committed), `debug-drive.ts` (one car,
+  contacts and falls named).
+- **Planned for the milestones that own them**: safe-desk rescue keeping every car on the desk over a
+  10-minute lethal-vs-safe soak (M6). (The catch-up assist activation band and the support test at desk edges landed
+  with M5, covered by `tests/assist.test.ts` and `tests/fall.test.ts`.)
+- **Keyboard harness** (`tools/keysim-harness.js`, dev builds): steers a car with synthetic keydown/keyup events —
+  the real `KeyboardHalf` path, not the bot driver — and records per-frame gate/lap state, so checkpoint placement is
+  checked against a car driven on a normal line. A car that only the bot could score is a bug.
 - **Headless soak**: run 60 s of sim with 4 bots, assert no NaN, no car left inside a solid, at most 1
   elimination reason per car.
 - **Manual checks**: 4 humans at 1080p and 1280×720; both keyboard halves simultaneously; two gamepads
@@ -682,7 +905,7 @@ window resizing mid-race changes fairness — resizing during a race is blocked 
 | 3/4 view hides cars behind props | Marker billboards always on top; props authored ≤ 0.14 m tall in racing sectors |
 | Gamepad quirks (mapping names differ across browsers, polling needs interaction) | Standard-mapping fallback + D-pad/`A`/`B` digital fallback + explicit press-a-button attach flow; tested on Chrome/Firefox/Edge/Safari |
 | Custom physics drift is hard to tune | Fixed timestep + seeded sim + pure functions + unit tests + a debug overlay exposing `vLong/vLat/slide/oov/progress` |
-| The desk is too small for the §7.1 lap length (measured in M2: 9.67 m, and drivability caps a hairpin-free loop near 10 m) | Race length is a product of laps, not lap distance: `laps.default` is a switch (§14). M4 gets first crack at the interior with props and the two shortcuts; if the lap is still ~10 m after M4, raise the lap count rather than sharpen corners past ~4.5 m⁻¹ |
+| The desk is too small for the §7.1 lap length (measured in M2: 9.67 m, and drivability caps a hairpin-free loop near 10 m) | Race length is a product of laps, not lap distance: `laps.default` is a switch (§14). **M4 result:** doubling back through 180° hairpins took the lap to **13.21 m** at a sharpest curvature of 2.94 m⁻¹, still inside what the car can take at 1.49 m/s. The remaining ~2 m did not come from a shortcut road, because there is no room for one between lanes that run in opposite directions (§7.2); if playtests want a longer lap, raise `race.laps` rather than sharpen corners past ~4.5 m⁻¹ |
 
 ## 18. Out of scope for v1
 
@@ -700,7 +923,7 @@ sets, multiple camera angles, music.
 | Trailing human help | **Catch-up assist** (§5.5): capped +15 % speed / +12 % throttle / +10 % grip, only past a 0.55 m deficit, visibly tagged |
 | Race length | **≈ 60 s**: 4 laps default (1 / 4 / 8 selectable), 120 s hard cap |
 | Lethal desk edges | Lethal by default, plus a **`SAFE DESK` setup toggle** that rescues off-table cars (§7.6) |
-| Shortcuts | **Both**: book-bridge jump + pen rail chute |
+| Shortcuts | **Both**: book-bridge jump + pen rail chute — built as the two fastest lines through lane 3, not as extra roads (§7.2) |
 | HUD transparency | **No minimap / track overview**; the world stays 1:1 with the frame |
 | Spectator camera | **Leader-only, always**; eliminated players get no camera control |
 | Title | **Desk Machines** |
@@ -718,6 +941,10 @@ sets, multiple camera angles, music.
 6. Accessibility: an "auto-throttle" mode where players only steer?
 7. Quitting mid-race: confirm it simply discards the result (no meta to save), or show a partial results
    table?
+8. Shortcuts as **roads**: the serpentine leaves only a 0.26–0.5 m interior band between lanes that run in opposite
+   directions (§7.2), so both shortcuts are lines. Widening the lane gap from 0.68 m to ~0.78 m would make hairpin B
+   r 0.39 and free enough room for a real branch road — worth doing if playtests show nobody commits to the jump, but
+   it changes the committed map, the gate positions and every prop placement with it.
 
 
 
