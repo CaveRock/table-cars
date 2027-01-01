@@ -1,0 +1,52 @@
+# --- Dependencies -----------------------------------------------------------
+# Reproducible from package-lock.json with `npm ci`.
+node_modules/
+.npm/
+node_modules/.cache/
+
+# --- Build output -----------------------------------------------------------
+# Vite writes here by default; rebuild with `npm run build`.
+# Bundle filenames are content-hashed, so committed builds only accumulate.
+dist/
+dist-ssr/
+.svelte-kit/
+
+# --- Toolchain caches / temp files ------------------------------------------
+.vite/
+*.tsbuildinfo
+.turbo/
+.eslintcache
+
+# Vite can emit timestamped config variants when reloading its config file.
+vite.config.*.timestamp-*
+
+# --- Test output ------------------------------------------------------------
+coverage/
+.vitest-cache/
+
+# --- Local environment / secrets --------------------------------------------
+# Committed templates (if ever added) stay tracked via the negation below.
+.env
+.env.*.local
+.env.local
+!.env.example
+
+# --- Logs -------------------------------------------------------------------
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+logs/
+
+# --- Editors / IDEs ---------------------------------------------------------
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# --- OS junk ----------------------------------------------------------------
+.DS_Store
+Thumbs.db
+desktop.ini
+$RECYCLE.BIN/
