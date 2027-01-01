@@ -84,7 +84,7 @@ const COAST: Intent = { throttle: 0, brake: 0, steer: 0 };
 const FULL: Intent = { throttle: 1, brake: 0, steer: 0 };
 
 /** Anything that can stand in a car's way: surfaces and debris are driven on or through, never around. */
-const BLOCKERS = DESK_PROPS.filter((p) => p.kind === 'solid' || p.kind === 'rail' || p.kind === 'soft');
+const BLOCKERS = DESK_PROPS.filter((p) => p.kind === 'solid' || p.kind === 'rail' || p.kind === 'soft' || p.kind === 'roller');
 
 describe('the stationery line-up (§7.3–§7.5)', () => {
   it('stands fully on the desk', () => {

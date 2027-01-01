@@ -47,9 +47,14 @@ function soak(sim: SimState, seconds: number) {
 
       // stationery a car may not drive through: a resolved contact leaves no penetration behind
       for (const prop of sim.props) {
-        if (prop.kind !== 'solid' && prop.kind !== 'rail' && prop.kind !== 'soft') continue;
+        if (prop.kind !== 'solid' && prop.kind !== 'rail' && prop.kind !== 'soft' && prop.kind !== 'roller') continue;
         if (car.y - prop.size[2] > CFG.props.clearance) continue; // airborne over it
-        const push = separate(carBox(car), boxOf(prop.pos[0], prop.pos[1], prop.rot, prop.size[0] / 2, prop.size[1] / 2));
+        // a loose pen is where the sim left it last step, not where it was authored (§8.7)
+        const motion = sim.propMotions.get(prop.id);
+        const push = separate(
+          carBox(car),
+          boxOf(motion?.x ?? prop.pos[0], motion?.z ?? prop.pos[1], motion?.rot ?? prop.rot, prop.size[0] / 2, prop.size[1] / 2),
+        );
         const depth = push ? push.depth : 0;
         const key = `car ${car.id} / ${prop.id}`;
         worstPropPenetration.set(key, Math.max(worstPropPenetration.get(key) ?? 0, depth));

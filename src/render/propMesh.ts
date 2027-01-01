@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { PropDef } from '../sim/props';
+import type { PropDef, PropMotion } from '../sim/props';
 import { makeBlobShadowTexture, makeInkTexture, makeRuledPaperTexture, makeRulerTickTexture, makeWearTexture } from './textures';
 
 /**
@@ -13,6 +13,17 @@ import { makeBlobShadowTexture, makeInkTexture, makeRuledPaperTexture, makeRuler
  */
 export interface PropsVisual {
   group: THREE.Group;
+  /** The dynamic line-up (§8.7), keyed by prop id: the sim writes these poses every frame, the static props never move. */
+  dynamic: Map<string, PropVisualNode>;
+}
+
+/** One moving prop: what to place, and which part of it the sim rocks or spins. */
+export interface PropVisualNode {
+  group: THREE.Group;
+  /** seesaw only: the plank, rocked about its own across axis by the sim's tilt */
+  tiltNode?: THREE.Object3D;
+  /** roller only: the pen, spun about its own long axis by the sim's `spin` */
+  spinner?: THREE.Object3D;
 }
 
 const SHADOW_Y = 0.002;
@@ -230,6 +241,73 @@ function pencilCase(g: THREE.Group, L: number, W: number, H: number): void {
   slab(g, flat(0x9aa1ab), L * 0.1, W * 0.12, H * 0.2, L * 0.38, 0, H * 1.25);
 }
 
+/**
+ * A loose pen lying on the desk (§8.7): a barrel, a cap and a tip, all at rest height. The sim spins the whole
+ * `spinner` group about the pen's own axis, so the model has to be built inside that group.
+ */
+function loosePen(g: THREE.Group, L: number, W: number, H: number): void {
+  const barrel = new THREE.Mesh(new THREE.CylinderGeometry(W * 0.5, W * 0.5, L * 0.78, 12), flat(0xf2ead6));
+  barrel.rotation.x = Math.PI / 2;
+  barrel.position.set(0, W * 0.5, L * 0.06);
+  g.add(barrel);
+  const grip = new THREE.Mesh(new THREE.CylinderGeometry(W * 0.52, W * 0.52, L * 0.14, 12), flat(0x2f7fd6));
+  grip.rotation.x = Math.PI / 2;
+  grip.position.set(0, W * 0.5, -L * 0.36);
+  g.add(grip);
+  const cap = new THREE.Mesh(new THREE.CylinderGeometry(W * 0.6, W * 0.6, L * 0.1, 12), flat(0xe0413a));
+  cap.rotation.x = Math.PI / 2;
+  cap.position.set(0, W * 0.56, -L * 0.46);
+  g.add(cap);
+  const tip = new THREE.Mesh(new THREE.ConeGeometry(W * 0.45, L * 0.12, 12), flat(0x2c3138));
+  tip.rotation.x = -Math.PI / 2;
+  tip.position.set(0, W * 0.5, L * 0.46);
+  g.add(tip);
+  void H;
+}
+
+/**
+ * A ruler balanced on a pivot (§8.7): the plank is the driveable face, and the `tiltNode` is what the sim rocks. The fulcrum
+ * is drawn outside it, because the pivot is the one part of a seesaw that does not move.
+ */
+function seesawRuler(g: THREE.Group, tiltNode: THREE.Group, L: number, W: number, H: number, texture: THREE.Texture): void {
+  const fulcrum = new THREE.Mesh(new THREE.ConeGeometry(W * 0.22, H * 5, 4), flat(0x6d7683));
+  fulcrum.rotation.y = Math.PI / 4;
+  fulcrum.position.set(0, H * 2.5, 0);
+  g.add(fulcrum);
+  slab(g, flat(0x9aa1ab), W * 0.3, W * 0.3, H * 1.2, 0, 0, 0);
+
+  slab(tiltNode, flat(0xc9a45e), L, W, H, 0, 0, 0);
+  const face = new THREE.Mesh(new THREE.PlaneGeometry(W * 0.94, L * 0.98), new THREE.MeshLambertMaterial({ map: texture }));
+  face.rotation.x = -Math.PI / 2;
+  face.position.y = H + 0.0004;
+  tiltNode.add(face);
+  // the metal edge along one side, which is the part a car clips
+  slab(tiltNode, flat(0xaeb6c1), L, W * 0.1, H * 1.6, 0, -W * 0.45, 0);
+}
+
+/** The paper aeroplane (§8.7): two delta wings and a keel, from a folded sheet. Flat art, so the wings are unlit paper. */
+function paperPlane(g: THREE.Group, L: number, W: number, H: number): void {
+  const paper = new THREE.MeshLambertMaterial({ color: 0xf7f2e6, side: THREE.DoubleSide });
+  // one wing: the nose at the front tip, the tail corner out at the back, and the notch cut back in to the keel. The shape is
+  // drawn (across, along) because laying a plane flat with `rotation.x = -π/2` maps its y onto the prop's forward axis, so the
+  // outline seen from the 3/4 view is the paper plane's outline.
+  const wing = (side: number): void => {
+    const shape = new THREE.Shape();
+    shape.moveTo(0, L * 0.5);
+    shape.lineTo(W * 0.5 * side, -L * 0.34);
+    shape.lineTo(W * 0.07 * side, -L * 0.2);
+    shape.closePath();
+    const mesh = new THREE.Mesh(new THREE.ShapeGeometry(shape), paper);
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.position.y = H + 0.001;
+    g.add(mesh);
+  };
+  wing(1);
+  wing(-1);
+  // the keel: the folded spine down the middle, which is what gives the plane its silhouette from a 3/4 view
+  slab(g, flat(0xe4dbc7), L * 0.86, W * 0.09, H * 3, L * 0.06, 0, 0);
+}
+
 /** A notebook folded into a jump ramp: the sloped face is the driveable part (§8.4). */
 function ramp(g: THREE.Group, L: number, W: number, angle: number, texture: THREE.Texture): void {
   const h = L * Math.tan(angle);
@@ -286,6 +364,7 @@ function tiled(base: THREE.Texture, across: number, along: number, tile: number)
 /** Build the whole desk line-up. Static: props do not move, so this runs once per race (§7.5). */
 export function createPropsVisual(props: PropDef[]): PropsVisual {
   const group = new THREE.Group();
+  const dynamic = new Map<string, PropVisualNode>();
   const blobShadow = makeBlobShadowTexture();
   const inkBlob = makeInkTexture();
   const wear = makeWearTexture();
@@ -295,6 +374,7 @@ export function createPropsVisual(props: PropDef[]): PropsVisual {
   for (const prop of props) {
     const [along, across, tall] = prop.size;
     const holder = new THREE.Group();
+    let node: PropVisualNode | undefined;
 
     switch (prop.model) {
       case 'bookStack':
@@ -333,10 +413,30 @@ export function createPropsVisual(props: PropDef[]): PropsVisual {
       case 'inkSpill':
         inkSpill(holder, along, across, inkBlob);
         break;
+      case 'loosePen': {
+        // the pen is built inside its own spinner group: the sim rolls it about its long axis (§8.7)
+        const spinner = new THREE.Group();
+        holder.add(spinner);
+        loosePen(spinner, along, across, tall);
+        node = { group: holder, spinner };
+        break;
+      }
+      case 'seesawRuler': {
+        // the fulcrum stays put, the plank rocks: the sim's tilt drives the plank group (§8.7)
+        const plank = new THREE.Group();
+        holder.add(plank);
+        seesawRuler(holder, plank, along, across, tall, tiled(rulerFace, across, along, 0.32));
+        node = { group: holder, tiltNode: plank };
+        break;
+      }
+      case 'paperPlane':
+        paperPlane(holder, along, across, tall);
+        node = { group: holder };
+        break;
     }
 
     // only objects that stand *on* the desk get a contact shadow: road dressings are the desk itself
-    if (prop.kind === 'solid' || prop.kind === 'soft' || prop.kind === 'bumper') {
+    if (prop.kind === 'solid' || prop.kind === 'soft' || prop.kind === 'bumper' || prop.kind === 'roller' || prop.kind === 'seesaw') {
       contactShadow(holder, blobShadow, along, across);
       // the ink outline suits the boxy stationery; a pen or a paper ball already reads from its own silhouette
       if (BOXED_MODELS.has(prop.model)) outline(holder, along, across);
@@ -346,7 +446,26 @@ export function createPropsVisual(props: PropDef[]): PropsVisual {
     holder.position.set(prop.pos[0], 0, prop.pos[1]);
     holder.rotation.y = -prop.rot;
     group.add(holder);
+    if (node) dynamic.set(prop.id, node);
   }
 
-  return { group };
+  return { group, dynamic };
+}
+
+/**
+ * Write this step's dynamic poses onto the drawn props (§8.7). Cheap by construction: only the loose stationery is touched, and
+ * a line-up with none of it costs one map lookup. A prop waiting to respawn is off the desk (`gone`), so it is simply not drawn —
+ * the desk never shows a pen hovering in mid-air.
+ */
+export function updatePropsVisual(visual: PropsVisual, motions: Map<string, PropMotion>): void {
+  for (const [id, node] of visual.dynamic) {
+    const motion = motions.get(id);
+    if (!motion) continue;
+    node.group.visible = !motion.gone;
+    if (motion.gone) continue;
+    node.group.position.set(motion.x, motion.y, motion.z);
+    node.group.rotation.y = -motion.rot;
+    if (node.tiltNode) node.tiltNode.rotation.x = -motion.tilt;
+    if (node.spinner) node.spinner.rotation.z = -motion.spin;
+  }
 }

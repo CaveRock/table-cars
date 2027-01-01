@@ -8,11 +8,16 @@ import type { SimEvent } from './events';
 import { integrateFall, resolveFalling } from './fall';
 import {
   DESK_PROPS,
+  applyPropImpulse,
+  createPropMotions,
+  flingDebris,
   gripMultiplierAt,
   rampLaunch,
   resolvePropContacts,
   resolveVertical,
+  stepPropMotions,
   type PropDef,
+  type PropMotion,
 } from './props';
 import { seedGateSides, updateRaceProgress, updateRaceState } from './racing';
 import { createTrack, gridSpots, type DeskBounds, type Track, type TrackOptions } from './track';
@@ -36,8 +41,13 @@ export interface SimState {
   seed: number;
   time: number;
   track: Track;
-  /** the stationery on the desk (§7.3–§7.5). Static in M4. */
+  /** the stationery on the desk (§7.3–§7.5): the authored line-up, which never moves */
   props: PropDef[];
+  /**
+   * Live state of the dynamic props in that line-up (§8.7): loose pens, the seesaw ruler, the paper aeroplane. Empty for a
+   * line-up with none, which is what the M4/M5/M6 measurement harnesses build.
+   */
+  propMotions: Map<string, PropMotion>;
   cars: CarState[];
   leaderId: number;
   challengerId: number;
@@ -133,6 +143,7 @@ export function createSim(
     time: 0,
     track,
     props,
+    propMotions: createPropMotions(props),
     cars,
     leaderId: cars[0]?.id ?? -1,
     challengerId: -1,
@@ -232,6 +243,13 @@ export function stepSim(state: SimState, intents: Map<number, Intent>, dt: numbe
     if (integrateFall(car, dt)) eliminateCar(state, car, 'fell');
   }
 
+  // 1b. the loose stationery moves before anything is resolved against it (§8.7): a pen that rolled into a corner this
+  // step is the corner the car now meets, and the seesaw's tilt is the height the car standing on it gets
+  if (state.propMotions.size > 0) {
+    flingDebris(state.props, state.propMotions, state.cars);
+    stepPropMotions(state.props, state.propMotions, state.cars, dt, state.time);
+  }
+
   // where each car stood before driving, for the gate-crossing segment (§7.1)
   const before = scratchBefore;
   before.clear();
@@ -248,7 +266,7 @@ export function stepSim(state: SimState, intents: Map<number, Intent>, dt: numbe
     const intent = intents.get(car.id);
     const rescueGrip = state.time < car.rescuedUntil ? CFG.rescue.gripMul : 1;
     const gripMul =
-      gripMultiplierAt(car, state.props, state.time) *
+      gripMultiplierAt(car, state.props, state.time, state.propMotions) *
       (car.teetering ? CFG.fall.teeterGripMul : 1) *
       rescueGrip;
     stepCar(car, intent ?? idleIntent(), dt, state.time, { gripMul, airborne: !car.grounded }, car.assist, {
@@ -266,18 +284,24 @@ export function stepSim(state: SimState, intents: Map<number, Intent>, dt: numbe
     }
     const wasAirborne = !car.grounded;
     const touchdownVy = car.vy; // the pre-landing vertical speed, before `resolveVertical` kills or bounces it
-    resolveVertical(car, state.props, dt, state.time);
+    resolveVertical(car, state.props, dt, state.time, state.propMotions);
     if (wasAirborne && car.grounded) state.events.push({ type: 'landing', car: car.id, vy: touchdownVy });
   }
 
   // 3. stationery contacts, resolved before car↔car so a bounce off a book stack can start a shove
   for (const car of state.cars) {
     if (car.state !== 'live' || car.falling) continue;
-    const propContact = resolvePropContacts(car, state.props, state.time);
+    const propContact = resolvePropContacts(car, state.props, state.time, state.propMotions);
     if (propContact.hit) {
       state.propHits++;
       hardContact.set(car.id, true);
       state.events.push({ type: 'propHit', car: car.id, propId: propContact.propId ?? '', kind: propContact.kind ?? 'solid', speed: car.speed });
+      // §8.7: a hit on something loose leaves it moving. The impulse arrived with the contact, at the offset it landed on.
+      if (propContact.impulse && propContact.propId) {
+        const prop = state.props.find((p) => p.id === propContact.propId);
+        const motion = prop ? state.propMotions.get(prop.id) : undefined;
+        if (prop && motion) applyPropImpulse(prop, motion, propContact);
+      }
     }
   }
 

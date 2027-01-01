@@ -7,7 +7,8 @@ table covered in stationery. The view is a fixed angled 3/4 (isometric-ish) came
 centres on the current leader at a fixed zoom** — the leader is always safe, and anyone who drops too
 far behind falls off the edge of the screen and is out of the race. Falling off the table is also out.
 
-**Implementation status**: M0-M6 complete, M7 (feel pass) delivered its audio system (§11), tuning pass, 4-player stress test and perf pass
+**Implementation status**: M0-M7 complete, M8 (dynamic props) delivered the §8.7 line-up — loose pens as `roller`s, the ruler
+seesaw, the paper aeroplane — and fast cars mounting a pen rail (§8.5)
 (§15/§16) — desk diorama, fixed 3/4 camera and frame contract, two keyboard players, a
 measured circuit with lap progress, leader-follow camera with hysteresis, standings with metre gaps, the stationery
 line-up with surfaces and jumps (M4), and since M5 real combat: car↔car shoving with the shove bonus, teetering and
@@ -437,7 +438,7 @@ decision.
 | Notebook road | `surface` | Elevated paper surface, grip +15 %, height 0.008 m (small step up/down at the ends) |
 | Ruler (flat bridge) | `surface` + `rail` | Narrow elevated road, grip +25 %, low rails that deflect rather than stop |
 | Ruler (leaned) | `ramp` | 18–30° launch ramp onto a bridge or across a gap |
-| Ruler seesaw | `dynamic` | Ruler balanced on a pencil: driving onto one end tips it (limited ±6°), can drop a car onto the desk below the gap |
+| Ruler seesaw | `seesaw` | Ruler balanced on a pencil: driving onto one end tips it (limited ±6°), can drop a car onto the desk below the gap |
 | Pen / pencil | `roller` | Cylinder Ø0.011 × 0.15 m. Hit → it gains velocity + spin, rolls, bounces off solids, leaves the table and respawns in 5 s |
 | Pen rail (plugged pens) | `solid` low | 0.02 m wall: bumps a car's wheels (steering kick), does not stop it. Cars can mount it if fast |
 | Stapler / tape dispenser / sharpener | `solid` | Solid obstacles, restitution 0.35; tape dispenser has an arch cars can drive under (vis only) |
@@ -448,20 +449,21 @@ decision.
 | Paper aeroplane | `debris` | Light, flies when hit; decorative chaos only, never blocks the road |
 
 **Built in M4** (line-up in §7.5.1): notebook ramp, book stacks, notebook road, ruler bridge + pen rails, stapler, tape
-dispenser, eraser blocks, ink spill, paper ball / pencil case. Not built: ruler seesaw and loose pens as `roller`s — the
-`dynamic` behaviour of §8.7 — and the paper aeroplane. "Cars can mount a pen rail if fast" is not implemented either:
-clipping a rail costs speed and steering (§8.5), which is the behaviour that matters for racing.
+dispenser, eraser blocks, ink spill, paper ball / pencil case. **Built in M8**: the §8.7 dynamic line-up — two loose pens as
+`roller`s, the ruler seesaw, and the paper aeroplane as `debris` — and "cars can mount a pen rail if fast", which is now a
+speed threshold on the same contact (§8.5).
 
 ### 7.5 Prop data format (as implemented in `src/sim/props.ts`)
 
 ```ts
-type PropKind = 'solid' | 'ramp' | 'surface' | 'bumper' | 'rail' | 'soft' | 'debris';
+type PropKind = 'solid' | 'ramp' | 'surface' | 'bumper' | 'rail' | 'soft' | 'debris' | 'roller' | 'seesaw';
 
 interface PropDef {
   id: string;
   kind: PropKind;                  // what the physics does with it
   model: 'bookStack' | 'stapler' | 'tapeDispenser' | 'notebook' | 'ruler' | 'eraser'
-       | 'inkSpill' | 'penRail' | 'ramp' | 'pencilPile' | 'paperBall' | 'pencilCase';  // what the render layer builds
+       | 'inkSpill' | 'penRail' | 'ramp' | 'pencilPile' | 'paperBall' | 'pencilCase'
+        | 'loosePen' | 'seesawRuler' | 'paperPlane';  // what the render layer builds
   pos: [number, number];           // desk-space x,z
   rot: number;                     // yaw radians, sim heading convention: forward = (sin h, −cos h)
   size: [number, number, number];  // L along the prop's own forward axis × W across it × H above the desk
@@ -473,13 +475,18 @@ interface PropDef {
 
 Two changes from the first draft of this section. A prop's **top face is `size[2]`** (a ramp's is a function of where on
 it you stand), so there is no separate `height`. And `model` is separate from `kind`: the physics cares that a thing is
-a `soft` obstacle, the renderer cares that it is a crumpled paper ball. `dynamic` and `roller` are still unwritten —
-§8.7 lands in **M6** — and `shortcut` is gone, because on this map a shortcut is a *line* through a sector rather than a
-different prop (§7.2).
+a `soft` obstacle, the renderer cares that it is a crumpled paper ball. `shortcut` is gone, because on this map a shortcut is a
+*line* through a sector rather than a different prop (§7.2). The moving stationery of §8.7 arrived in **M8** as the two kinds
+`roller` and `seesaw` (`debris` was already here, and it is the paper aeroplane's kind).
+
+`PropDef` above is the authored line-up, which never changes. The live pose of the dynamic kinds is `SimState.propMotions`: one
+`PropMotion` per dynamic prop — `x/z/rot/y`, `vx/vy/vz`, `yawRate`, `spin` (a roller's roll about its own axis), `tilt` (a
+seesaw's rock about its pivot) and `gone`/`respawnAt` while it waits to come back. Collision, grip and surface height all read
+the live pose, so the physics and the drawn desk are never out of step.
 
 Defaults, so a prop can be authored as one line: restitution by kind — solid 0.35, ramp 0.2, bumper 0.55, rail 0.2
-(a rail you clip scrubs speed and kicks the nose, it does not throw you back into the road), soft 0.15, surface and
-debris 0.
+(a rail you clip scrubs speed and kicks the nose, it does not throw you back into the road), soft 0.15, roller 0.4 (§8.7),
+surface, debris and seesaw 0.
 
 ### 7.5.1 The Classroom Table line-up
 
@@ -497,6 +504,10 @@ debris 0.
 | `eraser-1..3` | bumper | 0.14 × 0.11 × 0.022 | lane 4, alternating sides of the centreline | restitution 0.55, grip 1.35 on top |
 | `paper-ball` | soft | 0.20 × 0.20 × 0.06 | dead pocket outside hairpin B | absorbs the hit; where a corner gone wrong ends up |
 | `pencil-case` | soft | 0.24 × 0.12 × 0.045 | dead pocket outside hairpin C | same |
+| `loose-pen-b` | roller | 0.14 × 0.016 × 0.012 | dead pocket outside hairpin B | §8.7: struck it rolls, glancing hits spin it, off the desk it respawns after 5 s |
+| `loose-pencil-c` | roller | 0.16 × 0.016 × 0.012 | dead pocket outside hairpin C | same |
+| `ruler-seesaw` | seesaw | 0.26 × 0.24 × 0.01 | at the near lip of the jump gap, off the bots' line | grip 1.15; a car standing off its pivot tips it ±6°, and the tilt is the height that car stands on |
+| `paper-plane` | debris | 0.16 × 0.12 × 0.004 | runoff on the west straight | never blocks the road; a car that touches it sends it flying (§8.7) |
 
 The layout rules, all guarded by `tests/props.test.ts` and printed by `tools/layout-check.ts`: every blocking prop
 keeps a car's width clear of the centreline everywhere on the lap, stands fully on the desk, is out of every gate
@@ -629,6 +640,13 @@ the ruler bridge past the pencil pile. Airborne the car keeps `props.airTraction
   scrape: position clamped, normal velocity killed, no bounce, no stun. Without this split a car holding a line
   against a rail sits in permanent hit stun, and the contact counter becomes meaningless.
 
+**Mounting a pen rail (implemented in M8).** A rail is two contacts, not one. Under `props.railMountSpeed` (1.5 m/s of closing
+speed) it is the M4 clip above: pushed out of the pen's footprint, `railSpeedKeep`, `railKick`. Above it the same contact is a kerb
+the car rides up onto: `railMountLift × closing` of vertical speed, no push-out, and `resolveVertical` lands the car on the rail's own
+top face and steps it down off the far end. While the car is standing on the rail (`railMountRide` 0.02 m of the top face, or supported
+by it) the rail stops being a wall at all, which is what lets it cross rather than hop. The chute line is tuned at 1.0-1.3 m/s of
+closing speed, so the shortcut stays a clip line and the mount is what a car that arrives too fast pays with.
+
 **Car against stationery (implemented in M4).** Same split, applied to props (`resolvePropContacts`): a book stack
 stops, bounces and stuns; leaning on it at 0.14 m/s scrapes with no stun; a crumpled paper ball absorbs nearly all of
 it (restitution 0.15, keep 0.75); a **rail** is the opposite of a wall — `props.railSpeedKeep` 0.94 of the speed is left
@@ -687,6 +705,18 @@ rattle SFX lands with the audio pass in **M7**.
   at their authored spot after 5 s so the map never degrades over a long race.
 - Seesaw rulers rotate about their pivot, clamped to ±6°, with a 0.4 s damped return. Cars standing on a
   seesaw inherit its surface height, so a tipping ruler can drop a car into the jump gap.
+
+**As implemented (M8).** `stepPropMotions` integrates every dynamic prop one step, before anything is resolved against it: friction
+bleeds a roller at `props.rollerFriction` 0.35 m/s², its `spin` relaxes toward `contact velocity / radius` at `props.rollerSpinMatch`
+(which is what "angularVel must match contact velocity" means in practice), and a heading left by a glancing hit decays at
+`props.rollerYawDamp`. The impulse arrives with the contact from `resolvePropContacts` — a roller *gives way* rather than reflecting the
+car, so the whole cost of the hit is `props.rollerSpeedKeep` 0.9 — and it is applied at the offset it landed on, so a hit near the end of
+a pen spins it and a square one shoves it. Past a desk edge a dynamic prop is `gone`: parked out of reach, not drawn, and reset to its
+authored pose `props.respawnTime` 5 s later, so the map never degrades. The seesaw's `tilt` is clamped to ±`props.seesawMaxTilt` 6° and
+returned flat by a critically damped spring over `props.seesawReturnTime` 0.4 s, driven by grounded cars standing off its pivot;
+`surfaceHeightAt` reads the tilt, so the height a car stands on is the ruler's face. `debris` (the aeroplane, the pencil pile) is flung
+rather than collided — it never blocks, the fling only catches the prop up to the car's own speed, and paper falls at
+`props.debrisGravity` 1.6 m/s² rather than the car's 6.5. Measured in `tools/dynamic-report.ts`.
 
 ---
 
@@ -953,6 +983,12 @@ window resizing mid-race changes fairness — resizing during a race is blocked 
 | `props.landingGripMul` / `landingGripTime` | 0.6 for 0.5 s | grip penalty after a landing (§8.3) |
 | `props.airTraction` / `airSteering` | 0.15 / 0.3 | grip and steering authority while airborne |
 | `props.railSpeedKeep` / `railKick` | 0.94 / 1.9 rad/s | what clipping a pen rail costs, and how hard it flicks the nose (§8.5) |
+| `props.railMountSpeed` / `railMountLift` / `railMountRide` | 1.5 m/s / 0.35 / 0.02 m | above this closing speed a rail is a kerb you ride up onto rather than a wall you clip, and how far below its top face counts as standing on it (§8.5) |
+| `props.rollerFriction` / `rollerSpinMatch` / `rollerYawDamp` | 0.35 m/s² / 6 / 3 1/s | how a struck pen slows, how fast its spin catches up with its own speed, how fast a glancing hit's heading drift dies (§8.7) |
+| `props.rollerSpeedKeep` / `rollerImpulseGain` / `rollerSpinGain` | 0.9 / 0.55 / 3.5 | what the hit costs the car (the spec's 10 %), and how much of it the pen picks up as travel and as spin (§8.7) |
+| `props.debrisFriction` / `debrisFling` / `debrisLift` / `debrisGravity` | 6 m/s² / 0.2 / 0.25 / 1.6 m/s² | the paper line-up: paper drags harder than a pen, a car only catches a flung prop up to its own speed, and paper falls slowly (§8.7) |
+| `props.respawnTime` | 5 s | a dynamic prop that left the desk is back at its authored spot this long after going out (§8.7) |
+| `props.seesawMaxTilt` / `seesawReturnTime` / `seesawCarTorque` | 6° / 0.4 s / 1.6 | the seesaw's clamp, its damped return to flat, and how hard a car standing off the pivot tips it (§8.7) |
 | `fall.eliminateY` | −0.30 m | elimination height |
 | `fall.teeterMaxSupport` | 2 | support samples (of 6) at or below which a car teeters (§8.6) |
 | `fall.teeterGripMul` | 0.5 | grip multiplier while teetering (§8.6) |
@@ -1025,11 +1061,13 @@ not part of the tuning surface.
 | **M5** | Combat + elimination | Car↔car shoving with shove bonus, teeter/fall-off-table, out-of-view grace + arrows, catch-up assist, elimination in standings | ✅ verified — 123 unit tests, and `tools/combat-report.ts` measures each rule: shove at 1.8 m/s exits the victim at 1.94 m/s with the pusher following at 0.59 m/s (bonus on the shoved car only), 1.0 m/s is a plain bounce, 0.2 m/s separates without stunning; an edge shove eliminates 0.42 s after contact (`FELL OFF TABLE`, wreck snapped to the floor); an off-frame car is eliminated at the 3 s grace and the field freeze runs 0.3 s; assist engages at the 0.55 m gap and caps at +15 % top speed. A 4-lap bot heat on the lethal desk finishes 2/2 with 0 falls and 0 off-screen outs (`tools/heat-report.ts`). Off-frame arrows were already in from M4; assist chip and slipstream streak in the HUD/render |
 | **M6** | Game modes | Gamepad slots + hot-plug, bot slots, setup/pause/results screens, countdown, lap + desk-mode options, race-end rules and time cap | ✅ verified — 154 unit tests; `setup → countdown → racing → results` runs in the app state machine with fixed 4 slots (slot = car id; default P1 WASD + P2 arrows + two bot-filled; press-a-button pad claims open during setup and countdown, closed at GO; a pad dropped mid-heat swaps its slot to a bot, `pad lost → bot`); `tools/modes-report.ts` measures the modes: flat out, LETHAL eats 3 of 4 cars off the hairpins in 8.1 s and ends the heat by walkover, SAFE rescues 420 times with 0 falls and runs to the 120 s cap; a 12-lap heat scores all four `DNF (time)`; the last runner is declared winner the moment the field collapses to one car (25.0 s), while after a finish the remaining runners keep racing for their own positions; a clean 4-bot heat is identical in both modes — 4 finished in 41.9 s, 0 falls, 0 off-screen outs — and a per-mode ten-minute soak (5 heats × 2 modes) ends 0 falls / 0 rescues: the bots hold their line, the rescue rule exists for human mistakes |
 | **M7** | Feel pass | Audio, blob shadows, particles, liveries/markers, full tuning pass, 4-player stress test, perf pass | ✅ verified — 184 unit tests; **audio + render polish**: §11 cue set live in Chromium, `state.events` record unit-tested. **Tuning pass** (`tools/tuning-report.ts`): the pace dial now scales the heat's *clocks* as well as the car — out-of-view drain/recovery tick at `speedScale ×`, the field freeze spans `pauseOnEvent / speedScale`, and `race.timeCap / speedScale` bounds the heat, so the lap goal stays reachable at every dial (the HUD prints the heat's own cap). 12 pace × lap cells at 4 bots finish 4/4 with 0 falls and 0 off-screen outs: 100 % × 4 laps 41.5 s / 10.09 s best lap, 50 % × 4 laps 67.6 s / 16.42 s, 25 % 128.6 s, 10 % 297.3 s. `bots.aimClearProx` 0.45 / `bots.aimClearSpeed` 0.6 keep the bot's aim off blocking stationery at walking pace only, and the §9 stuck reverse is steered back onto the lane the bot came from and escalates on repeats. Full-pace measurements are bit-identical: `heat-report` 36.87 s / 8 jumps / 1 car hit, `modes-report` 41.87 s / 4 finished / 0 falls / 0 off-screen outs on both desks. **4-player stress pass** (`tools/stress-report.ts`, `tests/stress.test.ts`): four human-simulator drivers (flat out, a 0.5-1.5 s mistake every 5-12 s) under the live rig at 16:9 / 4:3 / 21:9 on both desks — at the shipped 50 % dial 57.0 s, 4/4 finished, 0 falls, 0 off-screen outs, 0 % of frames with nobody on frame, 0 % with the lead car off frame, worst out-of-view clock 0.37 s of the 3 s budget; clamped aspects cost framing not cars (4:3 puts 6 % of one car's race off frame, 21:9 none). The 60 s soak guard holds: no live car overlaps blocking stationery, car-car shoving separates within a step, no non-finite state, ≤ 1 elimination reason per car. **Perf pass** (`tools/perf-report.ts`): one 60 Hz frame at the widest line-up (4 drivers + rig + 2 `stepSim` substeps) costs **0.050 ms of the 16.67 ms budget**; a 4-car 4-lap heat simulates 67.9 s of race in 0.16 s of wall time (~420× real time); `stepSim`'s per-step snapshots are reused scratch, holding heap growth to 0.17 MB across 12 000 4-car frames with `--expose-gc`; in Chromium `__desk.loop()` reports `rafHz` 165 / `renderSkip` 3 / `presentedFps` 55 (the §8.1 cap on a 165 Hz display) with 73 draw calls and 3 604 triangles per presented frame |
+| **M8** | Dynamic props | Loose pens/pencils as `roller`s, the ruler seesaw, the paper aeroplane as `debris`, and fast cars mounting a pen rail (§8.7, §8.5) | ✅ verified — 193 unit tests; `tools/dynamic-report.ts` measures the line-up in real heats and directly: a 1.6 m/s car hitting a loose pen exits at 1.49 m/s with the pen away at 0.46 m/s spinning at 104 rad/s, rolling 0.30 s, off the desk 0.43 s later and back at its authored spot 5.01 s after that; the seesaw tips to 2.03° in a 25 % heat and returns flat; the plane and the pencil pile are flung (4.4 m and 1.84 m of travel in a 4-lap heat) with 0 prop hits, because neither blocks the road. 19 unit guards in `tests/dynamicProps.test.ts` cover the hit, the roll, the fall and respawn, the mount and the clip, the seesaw tilt as a height, the fling, determinism, and that a line-up with no dynamic props costs nothing. Full-pace measurements still hold: `heat-report` 36.87 s bare / 36.92 s furnished, `modes-report` 41.87 s / 4 finished / 0 falls / 0 off-screen outs, `tuning-report` 100 % × 4 laps 41.5 s / 10.09 s best lap |
 
 ## 16. Verification
 
-- **Unit tests** (Vitest) on pure sim: 16 files, 168 tests — `car`, `track`, `props`, `visibility`, `racing`, `kerbs`,
-  `collision`, `fall`, `assist`, `camera`, `countdown`, `safeDesk`, `bots`, `gamepad`, `slots`, `pace`. Arc-length
+- **Unit tests** (Vitest) on pure sim: 19 files, 193 tests — `car`, `track`, `props`, `dynamicProps`, `visibility`, `racing`,
+  `kerbs`, `collision`, `fall`, `assist`, `camera`, `countdown`, `safeDesk`, `bots`, `gamepad`, `slots`, `pace`, `stress`,
+  `events`. Arc-length
   progress monotonicity; checkpoint/lap counting including reversed traversal and cut laps, and which gate a skipped lap
   actually missed (`car.missedGates`); SAT collision separation
   (no overlaps after resolution); out-of-view timer drain/recover/pause; **stationery line-up guards** (every blocking

@@ -1,8 +1,10 @@
 # Desk Machines
 
-Local-multiplayer miniature racing on a school desk (see `GAME_SPEC.md`). **M6** delivered the game modes; the **M7** feel pass
-has landed its audio system (§11) — every engine note, bonk, thud and fanfare is live — its tuning pass, its 4-player stress test and its
-perf pass (§15/§16). A setup screen
+Local-multiplayer miniature racing on a school desk (see `GAME_SPEC.md`). **M6** delivered the game modes, the **M7** feel pass
+landed its audio system (§11) — every engine note, bonk, thud and fanfare is live — its tuning pass, its 4-player stress test and its
+perf pass (§15/§16), and the **M8** dynamic props pass made part of the stationery move: loose pens roll when they are hit, the ruler
+seesaw tips under a car standing on it, the paper aeroplane is flung rather than collided with, and a car arriving at a pen rail fast
+enough rides up onto it instead of clipping it (§8.7, §8.5). A setup screen
 assigns the four slots (WASD, arrows, gamepads hot-plugged by pressing a button, bots fill whatever nobody claims), the grid
 counts `3…2…1…GO` before the heat starts, and the pause menu and results table bracket every race. Lap goal and desk mode are
 per-heat options, a **pace slider** runs the heat at anything down to a tenth of the 2.00 m/s car, and **SAFE DESK** rescues edge
@@ -30,6 +32,7 @@ npm run lab -- tools/camera-report.ts   # where the frame sits during a heat: de
 npm run lab -- tools/tuning-report.ts   # the M7 tuning grid: pace dial × lap goal on the live camera, the §5.5 recovery scenario, the assist ceiling
 npm run lab -- tools/stress-report.ts   # the M7 4-player stress pass: human-simulator heats at 16:9 / 4:3 / 21:9, on both desks
 npm run lab -- tools/perf-report.ts     # the M7 perf pass: per-frame sim cost, driver and rig cost, allocation per step
+npm run lab -- tools/dynamic-report.ts  # the M8 dynamic prop pass: what the loose stationery does in real heats, and the §8.7 rules measured directly
 ```
 
 `npm run lab -- tools/<name>.ts` runs a TypeScript tool against the real sim (Node type-stripping plus a tiny
@@ -68,7 +71,7 @@ src/sim/car.ts              arcade car dynamics, hit stun, sliding, assist multi
 src/sim/desk.ts             desk boundary rules: bumper containment ('walls' test mode), SAFE DESK containment with the rescue rule (§7.6), scrape vs impact; 'lethal' defers to fall.ts
 src/sim/collision.ts        shared oriented-box SAT + car↔car impulse resolution with the shove bonus (§8.5)
 src/sim/track.ts            circuit legs (lines + arcs), arc-length samples, checkpoint gates, lap progress, grid spots
-src/sim/props.ts            the stationery line-up, surfaces and grip, ramps and jumps, car↔prop collisions, vertical resolution
+src/sim/props.ts            the stationery line-up, surfaces and grip, ramps and jumps, car↔prop collisions, vertical resolution, and the §8.7 dynamic props (loose pens, the seesaw, the plane) and their live poses
 src/sim/fall.ts             support test, teetering, falling and fall elimination (§8.6)
 src/sim/assist.ts           catch-up assist target, hysteresis bands, ramp timing (§5.5)
 src/sim/racing.ts           gate crossings, checkpoint-gated laps, finishing, walkover, time cap
@@ -87,7 +90,7 @@ src/audio/audio.ts          the M7 audio pass (§11): WebAudio engines per car, 
 src/ui/setup.ts             setup screen: slot cards, pad claiming, lap goal, pace slider, desk mode chips, sound/volume, RACE (§12)
 src/ui/countdown.ts         the grid countdown 3…2…1…GO as wall-clock state (§2)
 src/ui/hud.ts               DOM standings, telemetry, MISSED GATE / WRONG WAY, countdown numerals, pause menu, results panel
-tests/                      car + track + props + visibility + racing + kerbs + collision + fall + assist + camera + countdown + safeDesk + bots + gamepad + slots + simEvents + pace + stress unit tests
+tests/                      car + track + props + dynamicProps + visibility + racing + kerbs + collision + fall + assist + camera + countdown + safeDesk + bots + gamepad + slots + simEvents + pace + stress unit tests
 tools/track-report.ts       circuit geometry report used while tuning the loop
 tools/circuit-lab.ts        measures a candidate circuit before it is committed to `track.ts`
 tools/layout-check.ts       does the stationery fit the road: off-desk props, props in the lane, props in a gate line
@@ -265,7 +268,7 @@ second road; that is a map change, so it is an open question (§19.2) rather tha
   infinite extension of a gate line on the far side of the desk).
 - The camera retargets only after a challenger has clearly led (§5.2); a car a whole frame behind reads
   `OFF FRAME` with the drain bar.
-- Sim is deterministic for identical inputs (unit test). 168 unit tests pass.
+- Sim is deterministic for identical inputs (unit test, and one that replays a struck loose pen step by step). 193 unit tests pass.
 
 ### M4 — stationery, surfaces, jumps (measured headlessly with `tools/heat-report.ts`, seen in Chromium)
 
@@ -386,6 +389,32 @@ second road; that is a map change, so it is an open question (§19.2) rather tha
   (`--expose-gc`) with every measured race bit-identical. In Chromium `__desk.loop()` reports `rafHz` 165, `renderSkip` 3, `presentedFps` 55
   (the §8.1 cap on a 165 Hz display) with **73 draw calls, 3 604 triangles, 129 geometries, 27 textures** per presented frame.
 - 184 unit tests pass.
+
+### M8 — dynamic props (`tools/dynamic-report.ts`, 19 guards in `tests/dynamicProps.test.ts`)
+
+- **Loose pens are struck, not stood against** (§8.7). A `roller` takes the hit's impulse at the offset it landed on — a square hit shoves
+  it, a hit near its end spins it — and it *gives way* rather than reflecting the car, so the whole cost of the hit is `props.rollerSpeedKeep`
+  0.9 of the car's speed, the spec's 10 %. Measured directly: a 1.6 m/s car exits the contact at 1.49 m/s with the pen away at 0.46 m/s and
+  spinning at 104 rad/s; desk friction at 0.35 m/s² stops it 0.30 s later, and its spin is held against `contact velocity / radius` so a pen
+  that is *rolling* looks like it is rolling.
+- **A pen that leaves the desk is not missing from the map.** Past an edge it is `gone` — parked out of reach, not collidable, not drawn —
+  and it is back at its authored pose 5.01 s later with no velocity. In the measured contact it went off 0.43 s after being struck.
+- **The seesaw's tilt is a height** (`ruler-seesaw`, at the near lip of the jump gap). Grounded cars standing off its pivot drive a critically
+  damped tilt clamped to ±6°, returned flat in 0.4 s, and `surfaceHeightAt` reads that tilt, so the end that went down is lower than the end
+  that went up. Measured: 0.87° of tilt in a 50 % heat, 2.03° in a 25 % heat, and the same heat's line never needs the rescue rule.
+- **The paper aeroplane and the pencil pile never stop a car** (§8.7): `debris` is flung in its own phase rather than resolved as a contact,
+  a fling only catches the prop up to the car's own speed, and paper falls at 1.6 m/s² instead of 6.5 so a flicked plane actually flies. In a
+  4-lap heat the plane travels 4.4 m and the pile 1.8 m with **0 prop hits**; a car driving through the plane ends the run at the same speed as
+  the same coast on a bare desk (unit guard).
+- **Fast cars mount a pen rail** (§8.5): above `props.railMountSpeed` 1.5 m/s of closing speed a rail contact is a kerb — the car keeps
+  `railSpeedKeep`, gains `railMountLift × closing` of vertical speed, is not pushed out, and is then *supported* by the rail rather than walled by
+  it until it steps off the far end. Below the threshold it is the M4 clip, unchanged, which is what the chute line is tuned around (1.0-1.3 m/s).
+- **Nothing moved the full-pace measurements**: `heat-report` 36.87 s bare / 36.92 s furnished, `modes-report` 41.87 s / 4 finished / 0 falls /
+  0 off-screen outs on both desks, `tuning-report` 100 % × 4 laps 41.5 s with a 10.09 s best lap. Only the 50 % cells shifted by 0.1 s, where the
+  seesaw is on the line a wide car uses — see `TUNING_NOTES.md`.
+- **The drawn desk got heavier, a little.** In Chromium `__desk.loop()` now reports 93 draw calls and 3 913 triangles per presented frame
+  (from 73 and 3 604), with `rafHz` 165 / `renderSkip` 3 / `presentedFps` 55 unchanged — the three new models are a handful of primitives each.
+- 193 unit tests pass (19 files).
 
 ### M6 — game modes (measured headlessly with `tools/modes-report.ts`, flow verified in Chromium)
 

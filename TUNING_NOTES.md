@@ -2,6 +2,37 @@
 
 Changes to `src/config.ts` values, with the reason (GAME_SPEC §16). Newest milestone section first.
 
+## M8 dynamic props: the §8.7 line-up, and a pen rail you can ride up onto (`props.*`, `src/sim/props.ts`, `src/sim/state.ts`)
+
+**No existing prop, car or collision value moved.** Every new number below is a new knob for a kind that did not exist before, so the
+full-pace regression set is unchanged: `tools/heat-report.ts` 36.87 s bare / 36.92 s furnished, `tools/modes-report.ts` 41.87 s / 4 finished /
+0 falls / 0 camera outs on both desks, `tools/tuning-report.ts` 100 % × 4 laps 41.5 s / 10.09 s best lap.
+
+| knob | value | why |
+|---|---|---|
+| `props.rollerFriction` | 0.35 m/s² | the spec's own figure (§8.7). A struck pen rolls for a visible moment rather than snapping to a stop |
+| `props.rollerSpeedKeep` | 0.9 | §8.7's "costs the car 10 % speed". Measured as written: the pen *gives way*, it does not reflect — an earlier version that applied the ordinary restitution bounce took a 1.55 m/s car down to 0.17 m/s, which is a wall, not a pen |
+| `props.rollerImpulseGain` / `rollerSpinGain` | 0.55 / 3.5 | how much of the closing speed the pen picks up as travel and as yaw. 0.55 puts the pen away at roughly a third of the car, far enough to be seen moving, near enough to still be a hazard |
+| `props.rollerSpinMatch` | 6 1/s | "angularVel must match contact velocity": the pen's spin relaxes toward `speed / radius`. Without it a square hit left 8 rad/s of spin on a pen standing still, and a rolling one looked like it was sliding |
+| `props.rollerYawDamp` | 3 1/s | a glancing hit's heading drift dies within about a second, so a pen ends up rolling along its own length |
+| `props.respawnTime` | 5 s | §8.7's figure. The map must not degrade over a long heat: measured off-desk at 0.43 s after a hit, back at the authored spot 5.01 s later with no velocity |
+| `props.seesawMaxTilt` / `seesawReturnTime` | 6° / 0.4 s | §8.7's figures. The spring is critically damped (`ω = 2 / returnTime`), so it settles rather than rocking; measured tilt in real heats is 0.87° at 50 % and 2.03° at 25 % of the clamp |
+| `props.seesawCarTorque` | 1.6 | how hard a grounded car standing off the pivot drives that end down. 1.6 tips to about a third of the clamp under one car, which is enough for the tilt to be a height a car notices (0.013 m across the plank) without flipping a car off the ruler |
+| `props.debrisFriction` | 6 m/s² | paper drags harder than a pen. Tuned down from 1.2 → 3 → 6 because at the low values the pencil pile ended every heat several metres from where it was authored |
+| `props.debrisFling` | 0.2 | a fling catches the prop up to the car's own speed and no further (the code refuses to push a prop already going as fast as the car). 0.8 flung the plane faster than the car that hit it, which reads as a catapult |
+| `props.debrisLift` / `debrisGravity` | 0.25 / 1.6 m/s² | the plane has to actually fly. At the car's gravity of 6.5 a 0.04 × speed hop was gone in one step; paper falling at 1.6 m/s² gives a flicked plane a visible ~0.4 s of air |
+| `props.railMountSpeed` | 1.5 m/s | §8.5's "cars can mount a pen rail if fast", set above the chute line's real closing speeds (1.0-1.3 m/s), so the shortcut keeps the behaviour it was tuned around and only a car arriving too fast pays with a kerb |
+| `props.railMountLift` / `railMountRide` | 0.35 / 0.02 m | the kerb's vertical speed, and how far below a rail's 26 mm top face counts as standing on it rather than hitting it. `railMountRide` has to sit under the rail height — 0.05 (`props.clearance`) would have made every grounded car immune to rails |
+
+**One measured consequence of putting a new object on the desk.** The seesaw is a `surface` (grip 1.15) at the near lip of the jump gap, off the
+bots' line but on the line a wide car uses, so the 50 % tuning cells moved by 0.1 s — 67.6 → 67.5 s, best lap 16.42 → 16.43 s. The 100 %, 25 % and
+10 % cells are unchanged. The loose pens went into the runoff pockets outside hairpins B and C, where the blockers' centreline guard already has
+room for them, so a clean heat registers 0 hits on them; they only matter to a car that missed a corner, which is what they are for.
+
+**Rejected on measurement.** Mounting a rail while requiring the car to be *grounded* re-collided with the same rail on the next substep and got
+pushed back out of it: a 1.85 m/s car came out at 0.27 m/s going backwards. The mount had to become sticky — allowed while airborne, and then
+skipped entirely once the rail is the thing supporting the car — before a fast car carried through at 1.56 m/s.
+
 ## M7 tuning pass: the heat's clock follows the pace dial, and the bot line stops aiming into stationery (`bots.aimClearProx`, `bots.aimClearSpeed`, `src/sim/{visibility,state,racing,driverAssist,bots}.ts`)
 
 **No car, grip or collision value moved.** This pass tunes what the *time structures around* the car do, and the bot's line. The

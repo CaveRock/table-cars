@@ -180,6 +180,45 @@ export const CFG = {
     railSpeedKeep: 0.94,
     /** how hard clipping a rail kicks the nose away, in rad/s of yaw rate (§7.4) */
     railKick: 1.9,
+    /**
+     * §8.5/§7.4: above this closing speed (m/s) a rail stops being a thing you clip and becomes a kerb you ride up onto —
+     * the car keeps `railSpeedKeep` and gets `railMountLift × closing` of vertical speed, landing on the rail's own top face.
+     * 26 mm is low enough that the chute line stays a clip line at normal speeds.
+     */
+    railMountSpeed: 1.5,
+    railMountLift: 0.35,
+    /** a car this far below a rail's top face, in metres, counts as standing on it rather than hitting it (§8.5) */
+    railMountRide: 0.02,
+
+    /** §8.7 dynamic props. */
+    /** a loose pen's speed bleeds at this many m/s² of desk friction */
+    rollerFriction: 0.35,
+    /** how fast a roller's spin relaxes toward `contact velocity / radius` (1/s) */
+    rollerSpinMatch: 6,
+    /** how fast a roller's heading drift stops after a glancing hit (1/s) */
+    rollerYawDamp: 3,
+    /** §8.7: a car hitting a loose pen keeps this fraction of its speed (the spec's "costs the car 10 %") */
+    rollerSpeedKeep: 0.9,
+    /** how much of a contact's closing speed the pen picks up as linear velocity */
+    rollerImpulseGain: 0.55,
+    /** and how much becomes spin about the vertical axis, which is what makes a glancing hit look glancing */
+    rollerSpinGain: 3.5,
+    /**
+     * The paper aeroplane and pencil pile: heavier friction than a pen (paper drags), and a gentler fling than a pen gets —
+     * these are decorative objects, and a plane flung at the car's own speed ends up off the desk every heat.
+     */
+    debrisFriction: 6,
+    debrisFling: 0.2,
+    /** how much of the car's speed turns into upward speed, and the much gentler gravity paper falls at (§8.7) */
+    debrisLift: 0.25,
+    debrisGravity: 1.6,
+    /** a dynamic prop that left the desk comes back at its authored spot this many seconds later (§8.7) */
+    respawnTime: 5,
+    /** seesaw ruler: tilt clamp (6°) and the critically damped return time to flat */
+    seesawMaxTilt: 0.105,
+    seesawReturnTime: 0.4,
+    /** how hard a car standing on one end of a seesaw drives that end down */
+    seesawCarTorque: 1.6,
   },
 
   /** Car↔car combat (§8.5): equal-mass impulse resolution plus the shove bonus that makes pushing a tactic. */

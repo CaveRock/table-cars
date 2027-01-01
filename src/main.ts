@@ -6,6 +6,7 @@ import { applyCamera, CameraRig, packOf } from './render/cameraRig';
 import { createCarVisual, updateCarVisual, type CarVisual } from './render/carMesh';
 import { createDeskFx } from './render/fx';
 import { createFrameMarkers } from './render/frameMarkers';
+import { updatePropsVisual } from './render/propMesh';
 import { createStage } from './render/renderer';
 import { createWorld } from './render/scene';
 import { botIntent, createBotProfiles, type BotProfile } from './sim/bots';
@@ -19,7 +20,7 @@ import { Hud, ordinal, type RaceResultRow, type StandingRow } from './ui/hud';
 import { claimPads, defaultSetupState, SetupScreen, type SetupState } from './ui/setup';
 
 const GAME_TITLE = 'Desk Machines';
-const MILESTONE = 'M7 — audio · liveries · tuning · stress · perf';
+const MILESTONE = 'M8 — loose pens · seesaw ruler · paper plane · rail mounts';
 
 /** §3.1: four slots, always. The setup screen decides what drives each one. */
 const CAR_COUNT = 4;
@@ -511,6 +512,9 @@ function frame(now: number): void {
     // the chip above a car carries its standings position, so the standings have to be known here too (§10)
     updateCarVisual(visual, car, CFG.players.colours[car.id] ?? 0xe0413a, rankById.get(car.id) ?? 1);
   }
+  // the loose stationery moves every step, so its drawn pose is rewritten every frame too (§8.7)
+  updatePropsVisual(world.props, sim.propMotions);
+
   // marks and puffs age with real time, and freeze with the race
   fx.update(sim.cars, paused ? 0 : raw);
 
