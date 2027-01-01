@@ -10,9 +10,13 @@
 import { CFG } from '../src/config.ts';
 import { createTrack } from '../src/sim/track.ts';
 
-const track = createTrack();
+const track = createTrack({
+  checkpoints: CFG.race.checkpoints,
+  gateHalfSpan: CFG.race.gateHalfSpan,
+  bounds: { halfX: CFG.desk.halfX, halfZ: CFG.desk.halfZ, clearance: 0 },
+});
 const arc = 0.45;
-const span = Math.round(arc / track.spacing);
+const span = Math.round(arc / 2 / track.spacing); // samples on each side, so the arc covered is 2 * span * spacing
 
 let maxCurvature = 0;
 let maxAbsX = 0;
@@ -25,7 +29,7 @@ for (let i = 0; i < track.samples.length; i++) {
   const turn = Math.abs(
     ((after.heading - before.heading + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI,
   );
-  const k = turn / arc;
+  const k = turn / (span * 2 * track.spacing);
   maxCurvature = Math.max(maxCurvature, k);
   maxAbsX = Math.max(maxAbsX, Math.abs(track.samples[i]!.x));
   maxAbsZ = Math.max(maxAbsZ, Math.abs(track.samples[i]!.z));
@@ -66,6 +70,14 @@ console.info(
           (CFG.camera.frameW * CFG.camera.frameH * (1 / Math.sin((CFG.camera.pitchDeg * Math.PI) / 180)))
         ).toFixed(2),
       ),
+      gates: track.gates.map((gate) => ({
+        kind: gate.kind,
+        number: gate.number,
+        s: Number(gate.s.toFixed(2)),
+        at: `${track.samples[gate.index]!.x.toFixed(2)},${track.samples[gate.index]!.z.toFixed(2)}`,
+        // a gate sitting in a sharp corner is where a cut is easiest to hide, so it is worth knowing
+        curvature: Number(curvatures[gate.index]!.k.toFixed(2)),
+      })),
       sharpest,
     },
     null,
