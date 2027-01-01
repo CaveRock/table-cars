@@ -328,7 +328,9 @@ second road; that is a map change, so it is an open question (§19.2) rather tha
   which the heat is already running). The countdown is wall-clock in the state machine and the sim is not stepped during it,
   so throttle is ignored until GO and no out-of-view clock can run. `Esc` opens the clickable pause menu mid-race
   (Resume / Restart / Back to setup); blur / tab-hide / window-resize pause **only while racing**, and a decided heat stops
-  stepping until the results panel's `RACE AGAIN` / `CHANGE PLAYERS` (or `R`) moves on.
+  stepping until the results panel's `RACE AGAIN` / `CHANGE PLAYERS` (or `R`) moves on. The setup panel covers the whole window
+  over the canvas, so `startRace` hides it before the countdown starts — verified in Chromium (`display: none` for the whole
+  `countdown` and `racing` phases), which is the fix for it sitting over the heat it had just launched.
 - **Slots and hot-plug** (§3.1, §3.2): four fixed slots, slot index = car id. Default line-up P1 WASD, P2 arrows, P3/P4
   bot-filled. Pressing any button on an unclaimed pad claims the lowest open slot — live on the setup screen and through the
   countdown, closed at GO; a pad that joins mid-race is inert, and a pad unplugged mid-race hands its car to a bot labelled

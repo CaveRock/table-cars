@@ -62,7 +62,9 @@ the standings. See `README.md` for the current placeholders and how to run it.
 screen; slots claim pads live while it stands (press any button on a pad). The countdown is wall-clock inside the state
 machine and is *not* sim state: the sim is never stepped during it, which is what "throttle is ignored until GO" and "the
 out-of-view clock does not run during the countdown" (§5.4) both reduce to. `GO` stays on screen for `race.goFlash` while
-the heat runs under it. `setup → countdown → racing → results`, with the pause menu (§13) as an overlay of `racing` only.
+the heat runs under it. `setup → countdown → racing → results`, with the pause menu (§13) as an overlay of `racing` only. Each screen
+owns the screen only while its phase stands: `SetupScreen.hide()` runs on every heat start (`main.ts` `startRace`), so the setup panel — which
+covers the whole window and sits over the canvas — is gone before the countdown numerals appear and never obscures the heat it just started.
 
 ---
 

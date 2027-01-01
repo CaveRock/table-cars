@@ -125,6 +125,7 @@ function startRace(state: SetupState, options: RaceOptions = {}, skipCountdown =
 
   raceAnnounced = false;
   paused = false;
+  setup.hide(); // the setup screen is a screen, not a chrome: it must not sit over the countdown or the heat (§12)
   hud.clearRaceOver();
   hud.setCountdown(null);
   fx.reset();
