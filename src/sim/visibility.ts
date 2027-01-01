@@ -5,7 +5,7 @@ import type { CarState } from './types';
 /**
  * Out-of-view detection (§5.3–§5.4). Deliberately pure: the camera target and frame are passed in as inputs,
  * so the same rules run in tests with the baseline frame and in the game with the live camera.
- * Elimination on expiry is wired in M5; M2 only reports and warns.
+ * The timer warns from `warnAt` and eliminates at `grace` — both live since M5.
  */
 
 const PITCH = (CFG.camera.pitchDeg * Math.PI) / 180;
@@ -50,7 +50,14 @@ export function carIsInFrame(car: CarState, frame: CameraFrame): boolean {
 
 /**
  * Advances every live car's out-of-view timer. `freezeUntil` pauses the whole field briefly after a leader
- * change or an elimination, so a camera pivot never outs a trailing car (§5.4).
+ * change, an airborne leader or an elimination, so a camera pivot never outs a trailing car (§5.4).
+ *
+ * At `oov >= grace` the car is eliminated with reason `offscreen` — permanent for the race (§6.1). The car's
+ * own `outAt`/`outProgress` are filled here because standings order needs them (§6.2); the caller owns the
+ * global timer freeze. Returns how many cars went out, so the caller can apply that freeze.
+ *
+ * A car that crossed the finish line earlier in this same step is already `finished`, and the loop skips
+ * non-live cars: out of frame at the exact moment of finishing still counts as finishing (§5.4).
  */
 export function updateOutOfView(
   cars: CarState[],
@@ -58,17 +65,26 @@ export function updateOutOfView(
   dt: number,
   time: number,
   freezeUntil: number,
-): void {
-  if (time < freezeUntil) return;
+): number {
+  if (time < freezeUntil) return 0;
   const cfg = CFG.visibility;
+  let eliminated = 0;
   for (const car of cars) {
     if (car.state !== 'live') continue;
     const inFrame = carIsInFrame(car, frame);
     car.onScreen = inFrame;
     const next = inFrame ? car.oov - cfg.recover * dt : car.oov + cfg.drain * dt;
     car.oov = Math.min(cfg.grace, Math.max(0, next));
-    // TODO(M5): car.oov >= cfg.grace  ->  state 'out', outReason 'offscreen'
+    if (car.oov >= cfg.grace) {
+      car.state = 'out';
+      car.outReason = 'offscreen';
+      car.outAt = time;
+      car.outProgress = car.progress;
+      car.oov = cfg.grace; // a full drain, not an overshoot: the standings bar reads the whole budget used
+      eliminated++;
+    }
   }
+  return eliminated;
 }
 
 /** The baseline frame contract (§5.1) — what tests and fair-play checks use. */

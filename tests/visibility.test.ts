@@ -32,8 +32,9 @@ describe('out-of-view rule (§5.3–§5.4)', () => {
     expect(car.oov).toBeGreaterThan(1.9);
     expect(car.oov).toBeLessThan(2.1);
     expect(car.onScreen).toBe(false);
+    expect(car.state).toBe('live'); // 2 s of the 3 s grace spent: still racing
 
-    for (let t = 0; t < 10; t += DT) updateOutOfView([car], frame, DT, t, 0);
+    for (let t = 2; t < 10; t += DT) updateOutOfView([car], frame, DT, t, 0);
     expect(car.oov).toBeCloseTo(CFG.visibility.grace, 6);
   });
 
@@ -65,5 +66,86 @@ describe('out-of-view rule (§5.3–§5.4)', () => {
     const trailing = state.cars[1];
     expect(trailing?.onScreen).toBe(false);
     expect(trailing?.oov ?? 0).toBeGreaterThan(0);
+  });
+});
+
+describe('out-of-view elimination (§5.4, §6.1)', () => {
+  it('a car that spends the whole grace off frame is eliminated as `offscreen`, permanently (§6.1)', () => {
+    const car = carAt(0, 4);
+    const frame = baselineFrame(0, 0);
+
+    let outs = 0;
+    let outAt = 0;
+    for (let t = 0; t < 5; t += DT) {
+      const before = car.state;
+      outs += updateOutOfView([car], frame, DT, t, 0);
+      if (before === 'live' && car.state === 'out') outAt = t;
+    }
+
+    expect(outs).toBe(1); // the caller is told, so it can freeze the rest of the field (§5.4c)
+    expect(car.state).toBe('out');
+    expect(car.outReason).toBe('offscreen');
+    expect(car.outAt).toBeCloseTo(CFG.visibility.grace, 1); // drained 1/s for the full 3 s grace
+    expect(outAt).toBeGreaterThan(2.9);
+    expect(car.outProgress).toBe(car.progress); // standings order knows where it fell out (§6.2)
+
+    // a second pass cannot eliminate it twice, and the wreck is skipped entirely
+    expect(updateOutOfView([car], frame, DT, 6, 0)).toBe(0);
+  });
+
+  it('back in frame before the grace runs out, the clock recovers and the car keeps racing', () => {
+    const car = carAt(0, 4);
+    const outFrame = baselineFrame(0, 0);
+    for (let t = 0; t < 2; t += DT) updateOutOfView([car], outFrame, DT, t, 0);
+    expect(car.state).toBe('live');
+
+    car.pos = { x: 0, z: 0 };
+    const inFrame = baselineFrame(0, 0);
+    for (let t = 2; t < 5; t += DT) updateOutOfView([car], inFrame, DT, t, 0);
+    expect(car.state).toBe('live');
+    expect(car.oov).toBe(0);
+  });
+
+  it('a finished car is never eliminated for being off frame (§5.4)', () => {
+    const car = carAt(0, 4);
+    car.state = 'finished';
+    const frame = baselineFrame(0, 0);
+    for (let t = 0; t < 5; t += DT) expect(updateOutOfView([car], frame, DT, t, 0)).toBe(0);
+    expect(car.state).toBe('finished');
+  });
+
+  it('the timer stays frozen during the post-event pause, even past the grace deadline', () => {
+    const car = carAt(0, 4);
+    car.oov = CFG.visibility.grace - 0.01; // one step from elimination
+    const frame = baselineFrame(0, 0);
+    updateOutOfView([car], frame, DT, 10, 20); // frozen until t = 20
+    expect(car.state).toBe('live');
+    expect(car.oov).toBeCloseTo(CFG.visibility.grace - 0.01, 6);
+  });
+
+  it("an off-screen elimination in a live sim freezes the whole field's clocks briefly (§5.4c)", () => {
+    // three cars, because in a two-car heat the elimination would also end the race by walkover (§6.2)
+    const state = createSim(3, 11);
+    state.props = [];
+    const leader = state.cars[0]!;
+    const third = state.cars[2]!;
+    const lost = state.cars[1]!;
+    leader.pos = { x: -1.7, z: 1.15 };
+    third.pos = { x: -1.55, z: 0.95 }; // on frame next to the leader
+    // the lost car sits on the desk at the far opposite corner: unambiguously out of a frame centred on
+    // the leader, but standing on solid desk — an out-of-view elimination, not a fall
+    lost.pos = { x: 1.7, z: -1.15 };
+
+    for (let t = 0; t < 5 && lost.state === 'live'; t += DT) {
+      stepSim(state, new Map(), DT, baselineFrame(leader.pos.x, leader.pos.z));
+    }
+
+    expect(lost.state).toBe('out');
+    expect(lost.outReason).toBe('offscreen');
+    expect(leader.state).toBe('live');
+    expect(third.state).toBe('live');
+    expect(state.raceOver).toBe(false);
+    expect(state.oovFreezeUntil).toBeGreaterThanOrEqual(state.time); // the rest of the field gets the pause too
+    expect(state.oovFreezeUntil).toBeCloseTo(state.time + CFG.visibility.pauseOnEvent, 6);
   });
 });

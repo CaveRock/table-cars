@@ -51,18 +51,38 @@
       .gap { color: var(--hud-dim); }
       .done { color: #9de2a7; }
       .out { color: #ff6b6b; }
+      /* §5.5: the standings tag a car under catch-up assist in its own colour (set inline by hud.ts) */
+      .assist { font-weight: 700; }
       .dot { font-size: 10px; }
       .bar {
         display: inline-block; width: 42px; height: 6px; margin-left: 2px;
         border: 1px solid rgba(255, 255, 255, 0.25); vertical-align: middle;
       }
       .bar i { display: block; height: 100%; background: #ff6b6b; }
+
+      /* §7.1 gate chips: cleared · owed · pending · skipped */
+      .cp {
+        display: inline-block; width: 15px; height: 15px; margin-left: 3px; line-height: 14px;
+        border: 1px solid rgba(255, 255, 255, 0.24); border-radius: 3px;
+        text-align: center; font-size: 10px; color: var(--hud-dim);
+      }
+      .cp.on { background: #2f6f8f; border-color: #6cb0cc; color: #eaf4f8; }
+      .cp.next { border-color: var(--accent); color: var(--accent); }
+      .cp.miss { background: #a8281f; border-color: #ff7a70; color: #fff1ee; }
+
+      /* §5.4 out-of-view warning: the frame edges go red while a car is off frame and its clock runs */
+      #oov-vignette {
+        position: absolute; inset: 0; opacity: 0;
+        background:
+          radial-gradient(120% 100% at 50% 50%, rgba(0, 0, 0, 0) 52%, rgba(178, 44, 30, 0.34) 78%, rgba(190, 48, 32, 0.62) 100%);
+      }
     </style>
   </head>
   <body>
     <div id="app">
       <canvas id="stage"></canvas>
       <div id="hud">
+        <div id="oov-vignette"></div>
         <div class="panel" id="panel-title"></div>
         <div class="panel" id="panel-standings"></div>
         <div class="panel" id="panel-tele"></div>

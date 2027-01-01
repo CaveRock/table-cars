@@ -1,5 +1,5 @@
 import { CFG } from '../config';
-import type { Track } from './track';
+import { trackCurvatureAt, type Track } from './track';
 import type { CarState, Intent } from './types';
 
 /** Wraps an angle to [-PI, PI). */
@@ -10,17 +10,29 @@ export function wrapAngle(a: number): number {
 
 const CORNER_ARC = 0.45; // metres of centreline that define one corner
 
-/** Corner speed limit at a sample: v = sqrt(maxLateralAccel / curvature) — the same formula bots use (§9). */
+/**
+ * The speed a car may hold at a sample. Two limits decide it (§8.2): grip, which allows `sqrt(maxLateralAccel · r)`,
+ * and steering, which allows `maxYawRate · r` because holding radius r at speed v needs a yaw rate of v / r. On the
+ * classroom table the hairpins are set so that grip is the binding limit, which is the whole point of a desk-wide
+ * circuit: the road asks what the car can stick, not how fast its wheels can turn.
+ */
 export function cornerSpeedAt(track: Track, index: number): number {
-  const samples = track.samples;
-  const n = samples.length;
-  const half = Math.round(CORNER_ARC / 2 / track.spacing);
-  const before = samples[(index - half + n) % n]!;
-  const after = samples[(index + half) % n]!;
-  const turn = Math.abs(wrapAngle(after.heading - before.heading));
-  const curvature = turn / (CORNER_ARC * 0.5);
+  const curvature = trackCurvatureAt(track, index, CORNER_ARC);
   if (curvature < 1e-3) return CFG.car.topSpeed;
-  return Math.min(CFG.car.topSpeed, Math.sqrt(CFG.car.maxLateralAccel / curvature));
+  const radius = 1 / curvature;
+  const gripSpeed = Math.sqrt(CFG.car.maxLateralAccel / curvature);
+  const steeringSpeed = CFG.car.maxYawRate * radius;
+  return Math.min(CFG.car.topSpeed, gripSpeed, steeringSpeed);
+}
+
+/** The sharpest road within `horizon` metres ahead, which is what decides how far ahead a driver should be aiming. */
+export function tightestCurvatureAhead(track: Track, index: number, horizon: number): number {
+  const steps = Math.round(horizon / track.spacing);
+  let sharpest = 0;
+  for (let i = 0; i <= steps; i++) {
+    sharpest = Math.max(sharpest, trackCurvatureAt(track, (index + i) % track.samples.length, CORNER_ARC));
+  }
+  return sharpest;
 }
 
 /** The slowest corner within `horizon` metres ahead, so braking starts early enough to make it. */
@@ -34,9 +46,13 @@ export function cornerSpeedAhead(track: Track, index: number, horizon: number): 
 }
 
 /**
- * A simple centreline-following driver (§9 seed): aim at a point on the track ahead that moves further out
- * with speed, and brake for the tightest corner inside the braking horizon. Used by the auto-demo for
- * verification, and grown into the M6 bots.
+ * A simple centreline-following driver (§9 seed): aim at a point on the road ahead, brake for the tightest corner in
+ * the braking horizon. Used by the auto-demo for verification, and grown into the M5/M6 bots.
+ *
+ * The aim point is deliberately *not* a fixed distance ahead. A desk hairpin turns 180° within about a metre, so a
+ * driver looking a metre ahead is aiming at the road it is about to leave and sails straight through the corner into
+ * the desk edge. Looking ahead scales with the radius of the tightest corner in front of the car instead: far on a
+ * straight, just past the nose in a hairpin.
  */
 export function followTrackIntent(
   car: CarState,
@@ -44,7 +60,11 @@ export function followTrackIntent(
   options: { lookahead?: number; speedScale?: number } = {},
 ): Intent {
   const speedScale = options.speedScale ?? 1;
-  const lookahead = options.lookahead ?? 0.35 + car.speed * 0.3; // 0.35 m parked, ~0.95 m at top speed
+
+  const sharpestAhead = tightestCurvatureAhead(track, car.trackIndex, 0.6);
+  const radiusAhead = sharpestAhead > 1e-3 ? 1 / sharpestAhead : 4;
+  const lookahead =
+    options.lookahead ?? Math.min(0.35 + car.speed * 0.3, Math.max(0.3, radiusAhead * 1.4)); // 0.35 m parked, ~0.48 m in a hairpin, ~0.95 m flat out on a straight
 
   const samples = track.samples;
   const n = samples.length;
@@ -53,7 +73,9 @@ export function followTrackIntent(
 
   const desired = Math.atan2(target.x - car.pos.x, -(target.z - car.pos.z));
   const error = wrapAngle(desired - car.heading);
-  const steer = Math.max(-1, Math.min(1, error * 1.8));
+  // aiming closer means the same heading error asks for more steering, the way pure pursuit does
+  const gain = 1.45 / lookahead;
+  const steer = Math.max(-1, Math.min(1, error * gain));
 
   const brakingDistance = (car.speed * car.speed) / (2 * CFG.car.brakeForce);
   const limit = cornerSpeedAhead(track, car.trackIndex, lookahead + brakingDistance) * speedScale;
@@ -62,4 +84,18 @@ export function followTrackIntent(
   if (speedError > 0.12) return { throttle: Math.min(1, 0.45 + speedError), brake: 0, steer };
   if (speedError < -0.15) return { throttle: 0, brake: Math.min(1, -speedError / 0.7), steer };
   return { throttle: 0.3, brake: 0, steer };
+}
+
+/**
+ * Anti-camera easing for the auto demo's bots (§9). The fixed-zoom rule punishes falling out of the frame, and
+ * a hands-off demo must not end with a bot parked off screen: an off-frame bot behind the camera leader drives
+ * a little faster than its base pace, one that has run ahead of the frame drives a little slower.
+ *
+ * This is deliberately *not* the catch-up assist (§5.5): it lives in the driver layer, scales the bot's own
+ * pace target, and never touches sim dynamics — so bot heats measure the game, not a boost.
+ */
+export function frameKeepScale(car: CarState, cameraLeader: CarState | undefined, base: number): number {
+  const keep = CFG.assist.frameKeep;
+  if (!cameraLeader || car.state !== 'live' || car.onScreen) return base;
+  return base * (car.progress < cameraLeader.progress ? keep.behindMul : keep.aheadMul);
 }

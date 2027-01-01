@@ -15,16 +15,17 @@ export const CFG = {
     thickness: 0.05,
     floorY: -0.75,
     /**
-     * 'walls'  = M0/M1 placeholder: desk edges behave as solid bumpers.
-     * 'lethal' = spec default (§8.6): teeter + fall off the table. Implemented in M5.
+     * 'lethal' = spec default (§8.6): teeter + fall off the table (M5, `sim/fall.ts`).
+     * 'walls'  = bumper containment. No longer the game mode; kept for the unit tests that hold the
+     *            containment rules (§8.5) against a desk that cannot kill.
      * 'safe'   = SAFE DESK mode (§7.6): rescue back onto the desk. Implemented in M6.
      */
-    edgeMode: 'walls' as 'walls' | 'lethal' | 'safe',
+    edgeMode: 'lethal' as 'walls' | 'lethal' | 'safe',
     edgeRestitution: 0.35,
     edgeSpeedKeep: 0.8,
     /** below this closing speed an edge contact is a scrape, not an impact: no bounce, no hit stun (§8.5) */
     minContactSpeed: 0.35,
-/** clearance so a car parked on the grid is fully on the desk */
+    /** clearance so a car parked on the grid is fully on the desk */
     gridClearance: 0.02,
     carHalfLength: 0.055,
     carHalfWidth: 0.035,
@@ -38,8 +39,14 @@ export const CFG = {
     reverseAccelMul: 0.6,
     drag: 0.55,
     steerRefSpeed: 0.8,
-    maxYawRate: 2.6,
-    yawResponse: 12,
+    /**
+     * The car's steering ceiling, and the number that decides what a hairpin can be. Holding a turn of radius r at
+     * speed v needs a yaw rate of v / r, so the grip-limited speed of the tightest corner on the desk (the 0.34 m
+     * hairpins, §7.2) needs 1.49 / 0.34 = 4.4 rad/s. Anything lower and the car physically cannot follow the road
+     * through a hairpin: it understeers straight into the desk edge.
+     */
+    maxYawRate: 4.4,
+    yawResponse: 14,
     baseGrip: 6.5,
     maxLateralAccel: 6.5,
     slipRatio: 0.3,
@@ -77,10 +84,92 @@ export const CFG = {
     timeCap: 120,
     /** checkpoint gates evenly spaced around the loop; a lap needs all of them plus the finish line (§7.1) */
     checkpoints: 4,
-    /** half the width of a gate line. Wider than the taped lane, so cutting a corner around a gate is possible — and costs the lap */
-    gateHalfSpan: 0.25,
+    /**
+     * Half the width a gate line wants from the centreline, clamped to the desk (§7.1). Wide on purpose: the outside
+     * of a corner is ~0.5 m off the centreline and that is the *fast* line, so a narrow gate would punish driving it
+     * well. At 0.45 the gate reaches the desk edge on the outside of a corner, and the only way to skip a checkpoint
+     * is to cut across the interior of the desk.
+     */
+    gateHalfSpan: 0.45,
     /** how long MISSED GATE / WRONG WAY stays on screen (§12) */
     flashTime: 1.2,
+  },
+
+  /** Stationery physics (§8.3–§8.5). M4 props are static; rollers and seesaws arrive in M5 (§8.7). */
+  props: {
+    /** a car this far above a prop's top face is over it rather than into it (§8.4) */
+    clearance: 0.05,
+    /** a grounded car that runs off a ledge taller than this falls instead of snapping down (§8.3) */
+    stepDownHeight: 0.03,
+    /** §8.4: below this speed a ramp lip is driven down, not launched off */
+    launchThreshold: 1.1,
+    /** vertical speed gained at the lip, as a multiple of `speed * sin(slope)` */
+    launchGain: 1.3,
+    gravity: 6.5,
+    /** landing faster than this bounces the car back off the desk */
+    landingBounceSpeed: 1.2,
+    landingBounce: 0.3,
+    /** grip penalty after a landing, and how long it lasts (§8.3) */
+    landingGripMul: 0.6,
+    landingGripTime: 0.5,
+    /** traction and steering authority while airborne: enough to save a jump, not enough to steer in the air */
+    airTraction: 0.15,
+    airSteering: 0.3,
+    /** how much of its speed a car keeps when it clips a rail rather than hits a wall (§7.4) */
+    railSpeedKeep: 0.94,
+    /** how hard clipping a rail kicks the nose away, in rad/s of yaw rate (§7.4) */
+    railKick: 1.9,
+  },
+
+  /** Car↔car combat (§8.5): equal-mass impulse resolution plus the shove bonus that makes pushing a tactic. */
+  collision: {
+    restitutionCar: 0.35,
+    /** closing speed above which a contact applies the shove bonus along the hit direction */
+    shoveSpeed: 1.2,
+    /** momentum multiplier on the *shoved* car's impulse above the threshold */
+    shoveMul: 1.6,
+    /** contact pairs resolved per step, iterated twice (§8.5) */
+    maxPairsPerStep: 4,
+  },
+
+  /** Falling off the table (§8.6), live since M5. `SAFE DESK` (§7.6) replaces this path in M6. */
+  fall: {
+    /** a car that drops this far below the desk surface is eliminated (`FELL OFF TABLE`) */
+    eliminateY: -0.3,
+    /** at this many support samples (of 6) or fewer the car teeters; 0 means it has lost the desk entirely */
+    teeterMaxSupport: 2,
+    /** grip multiplier while teetering — enough to fight for the line, not enough to hold it flat out */
+    teeterGripMul: 0.5,
+    /** angular acceleration while falling: the car tumbles rather than diving straight down */
+    tumbleSpin: 3.2,
+  },
+
+  /** Catch-up assist for trailing human cars (§5.5). Bots and the leader never receive it. */
+  assist: {
+    /** gap behind the leader at which the assist starts ramping in */
+    gap: 0.55,
+    /** additional gap past `gap` at which the assist reaches full strength */
+    ramp: 0.9,
+    /** the assist switches off once the car is inside this gap (hysteresis band, §5.5) */
+    releaseBand: 0.45,
+    /** top-speed, throttle and grip multipliers at full assist */
+    speedMul: 1.15,
+    accelMul: 1.12,
+    gripMul: 1.1,
+    /** flat assist added while the car is off frame, on top of the gap term */
+    offFrameBonus: 0.5,
+    /** seconds for the assist to ramp from nothing to full, and full to nothing (§5.5) */
+    rampInTime: 0.4,
+    rampOutTime: 0.6,
+    /**
+     * Frame-keeping for auto-demo bots (§9): bots cannot use the human assist (§5.5), so the driver layer eases
+     * an off-frame bot toward the camera instead — speeding up when it is behind the camera leader, easing off
+     * when it has run ahead of the frame. This is what keeps a hands-off demo race watchable.
+     */
+    frameKeep: {
+      behindMul: 1.12,
+      aheadMul: 0.8,
+    },
   },
 
   keyboard: {
@@ -88,7 +177,7 @@ export const CFG = {
     releaseTime: 0.08,
   },
 
-  /** Out-of-view rule (§5.4). Elimination on expiry is enabled in M5. */
+  /** Out-of-view rule (§5.4). The timer warns in M4 and eliminates in M5. */
   visibility: {
     grace: 3.0,
     drain: 1.0,

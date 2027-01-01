@@ -89,15 +89,18 @@ describe('car dynamics (§8.3)', () => {
   });
 });
 
-describe('desk containment (§8.6 M1 placeholder)', () => {
+describe('desk containment — walls mode (§8.5)', () => {
+  // 'walls' is no longer a game mode (M5 made the edges lethal, §8.6); the containment rules stay under test
+  // because walls remain the harness the impact/scrape split is verified against.
   it('never lets a car leave the desk, even driving straight into an edge', () => {
-    const state = createSim(1, 5);
-    const car = state.cars[0];
-    if (!car) throw new Error('no car');
-    const intents = new Map<number, Intent>([[0, FULL]]);
+    const car = createCar(0, { x: 0, z: 0 }, 0);
+    car.vz = -2; // heading north, flat out, at the far edge
 
-    for (let t = 0; t < 30; t += DT) {
-      stepSim(state, intents, DT, baselineFrame());
+    let sawHit = false;
+    for (let t = 0; t < 1; t += DT) {
+      car.pos.x += car.vx * DT;
+      car.pos.z += car.vz * DT;
+      sawHit = resolveDeskEdges(car, t, 'walls').hit || sawHit;
       for (const corner of carCorners(car)) {
         expect(corner.x).toBeLessThanOrEqual(CFG.desk.halfX + 1e-6);
         expect(corner.x).toBeGreaterThanOrEqual(-CFG.desk.halfX - 1e-6);
@@ -106,36 +109,20 @@ describe('desk containment (§8.6 M1 placeholder)', () => {
       }
       expect(Number.isFinite(car.pos.x) && Number.isFinite(car.pos.z)).toBe(true);
     }
-    expect(state.contacts).toBeGreaterThan(0);
-    expect(car.speed).toBeGreaterThan(0);
+    expect(sawHit).toBe(true);
+    expect(Math.abs(car.vz)).toBeGreaterThan(0.5); // it bounced off the bumper rather than being stopped dead
   });
 
-  it('bounces, logs the contact and applies hit stun when the car hits a desk edge', () => {
-    const state = createSim(1, 7);
-    const car = state.cars[0];
-    if (!car) throw new Error('no car');
+  it('bounces, timestamp-stamps and hit-stuns a car that hits a desk edge (§8.5)', () => {
+    const car = createCar(0, { x: 0.2, z: CFG.desk.halfZ - 0.02 }, Math.PI); // corners already past the near edge
+    car.vx = 1.0;
+    car.vz = 1.5; // real closing speed into the edge
 
-    // drive head-on at the near edge so the impact is unambiguous
-    car.pos = { x: 0.2, z: CFG.desk.halfZ - 0.35 };
-    car.heading = Math.PI; // forward = (sin h, -cos h), so h = PI travels toward +z
-    const intents = new Map<number, Intent>([[0, FULL]]);
-
-    let hit = false;
-    for (let t = 0; t < 3; t += DT) {
-      const contactsBefore = state.contacts;
-      stepSim(state, intents, DT, baselineFrame());
-      if (state.contacts > contactsBefore) {
-        hit = true;
-        // the contact is recorded at the moment it happens (§8.5)
-        expect(state.time - car.lastHit).toBeLessThan(DT);
-        // and the bumper sends the car back onto the desk
-        expect(car.vz).toBeLessThan(0);
-        break;
-      }
-    }
-
-    expect(hit).toBe(true);
-    expect(state.time - car.lastHit).toBeLessThan(CFG.car.hitStun);
+    const contact = resolveDeskEdges(car, 7, 'walls');
+    expect(contact.hit).toBe(true);
+    expect(car.vz).toBeLessThan(0); // sent back onto the desk
+    expect(car.vx).toBeCloseTo(1.0 * CFG.desk.edgeSpeedKeep, 6); // and the whole speed scrubbed by edgeSpeedKeep
+    expect(car.lastHit).toBe(7); // and the stun window is timestamped
   });
 
   it('counts a slow run along an edge as a scrape, and only a real impact as a hit (§8.5)', () => {
@@ -145,7 +132,7 @@ describe('desk containment (§8.6 M1 placeholder)', () => {
     car.vx = 1.5;
     car.vz = CFG.desk.minContactSpeed * 0.5;
     const untouched = car.lastHit;
-    const scrape = resolveDeskEdges(car, 5);
+    const scrape = resolveDeskEdges(car, 5, 'walls');
     expect(scrape.scraped).toBe(true);
     expect(scrape.hit).toBe(false);
     expect(car.vz).toBe(0);
@@ -157,11 +144,19 @@ describe('desk containment (§8.6 M1 placeholder)', () => {
     car.pos.z = CFG.desk.halfZ - 0.02; // back against the edge again
     car.vx = 0.4;
     car.vz = 1.2;
-    const impact = resolveDeskEdges(car, 7);
+    const impact = resolveDeskEdges(car, 7, 'walls');
     expect(impact.hit).toBe(true);
     expect(car.vz).toBeLessThan(0);
     expect(car.vx).toBeCloseTo(0.4 * CFG.desk.edgeSpeedKeep, 6);
     expect(car.lastHit).toBe(7);
+  });
+
+  it('lethal mode — the function the desk layer exposes — contains nobody (§8.6)', () => {
+    const car = createCar(0, { x: 0, z: CFG.desk.halfZ - 0.01 }, Math.PI / 2);
+    car.vz = 2; // straight at the edge with real speed: walls would bounce it, lethal lets it go
+    const contact = resolveDeskEdges(car, 1, 'lethal');
+    expect(contact).toEqual({ hit: false, scraped: false, fell: false, teetering: false });
+    expect(car.vz).toBe(2); // untouched: sim/fall.ts owns the edge from here
   });
 });
 

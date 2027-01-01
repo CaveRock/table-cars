@@ -1,45 +1,69 @@
 import type { Vec2 } from './types';
 
 /**
- * Classroom Table centreline for M2: a rounded-rectangle circuit with one chicane on each long side and a
- * slight wiggle on the short sides. Clockwise on screen: up the left side, along the far edge, down the right
- * side, back along the near edge; progress increases in that direction.
+ * Classroom Table centreline (§7.2, §7.3). A serpentine circuit: up the left straight, a dive through the desk
+ * interior where the book bridge and jump gap live, the far straight, the hairpin around the book stack, the
+ * interior return, the pen rail chute, the eraser chicane, and the near straight back to the start.
  *
- * Authored to two rules that keep the lap drivable (§8.2), both checked by tests/track.test.ts and measured by
- * `node --experimental-strip-types tools/track-report.ts`:
- *  - the four 90° corners are sampled as arcs (three control points each, r = 0.62 m) so the spline cannot
- *    collapse a corner into a hairpin;
- *  - every chicane kink sits ~0.6 m clear of a corner, and dips ~0.36 m over ~0.65 m of travel.
- * The sharpest centreline corner measures ~4 m⁻¹ (tools/track-report.ts), which the grip limit (§8.2) turns
- * into about 1.2 m/s flat out against a 2 m/s top speed: corners need braking, straights do not, and running
- * off the centreline around a corner is faster than following it — which is the point of a desk-wide circuit.
- * The whole loop sits about 0.25 m inside the desk edge, which leaves room for the taped lane markers
- * render/trackMesh.ts draws and for a car that runs wide. M4 reshapes the interior with stationery props and
- * adds the two shortcuts that bring the lap towards the §7.1 target of ~15.5 m.
+ * Authored as legs (`Leg`): straight lines and exact circular arcs, so a turn's radius is an authored value instead
+ * of something the spline happens to produce. Two rules, both measured by `tools/circuit-lab.ts` /
+ * `tools/track-report.ts` and guarded by tests/track.test.ts:
+ *  - no turn is tighter than the car can take. Corner speed is √(maxLateralAccel / curvature) (§8.2), and the
+ *    sharpest point of the sampled spline must stay under ~4.5 m⁻¹, which is ≈ 1.2 m/s flat out;
+ *  - the lap has to earn its length. A rounded-rectangle circuit on this desk measures 9.7 m; the interior dive and
+ *    the hairpin double back to push the lap towards the §7.1 target of 15.5 m without adding a hairpin the car
+ *    cannot drive. Turn 4 is deliberately wrong-handed for exactly that reason.
+ * The loop stays ~0.1–0.2 m inside the desk edge, leaving room for the taped lane markers render/trackMesh.ts draws
+ * and for a car that runs wide. Shortcut lanes (`src/sim/shortcuts.ts`) run beside it, never through a checkpoint.
  */
-const CONTROL_POINTS: [number, number][] = [
-  [-1.55, 0.0], // 0: start/finish line, on the left straight
-  [-1.55, -0.4], // far-left corner (arc, r 0.62)
-  [-1.368, -0.838],
-  [-0.93, -1.02],
-  [-0.33, -0.66], // chicane 1 on the far straight (inward)
-  [0.33, -1.02], // out
-  [0.93, -1.02], // far-right corner
-  [1.368, -0.838],
-  [1.55, -0.4],
-  [1.42, 0.0], // right-side wiggle (inward)
-  [1.55, 0.4], // near-right corner
-  [1.368, 0.838],
-  [0.93, 1.02],
-  [0.33, 0.66], // chicane 2 on the near straight (inward)
-  [-0.33, 1.02], // out
-  [-0.93, 1.02], // near-left corner
-  [-1.368, 0.838],
-  [-1.55, 0.4], // back onto the left straight to 0
-];
+/**
+ * A leg of the circuit: a straight to an authored point, or an exact circular arc.
+ *
+ * Angles are **headings in degrees** in the sim convention (`forward = (sin h, -cos h)`, `h = 0` drives toward the
+ * far edge). A point on an arc is `(cx - r cos h, cz - r sin h)`, which is what it means for the centre to sit on the
+ * car's inside: a sweep where the heading increases is a right-hand turn, decreasing is a left-hand turn. Authoring
+ * turns as arcs rather than as loose points is what keeps a corner from collapsing into a hairpin.
+ */
+export type Leg =
+  | { kind: 'line'; to: [number, number] }
+  | { kind: 'arc'; cx: number; cz: number; r: number; fromDeg: number; toDeg: number };
 
-const SUBDIVISIONS = 24;
+export interface Circuit {
+  /** where the lap begins: the start/finish line sits here, so lap arc s = 0 */
+  start: [number, number];
+  legs: Leg[];
+}
+
+
+/**
+ * M4 circuit: the Classroom Table of §7.2–§7.3, drawn as a four-lane serpentine so the lap covers the desk like
+ * four camera frames rather than one ring. Lane 1 is the far straight (the notebook road), lane 3 the interior
+ * straight (the ruler bridge / pen rail chute), lane 4 the near straight, and the three hairpins that join them are
+ * the corners the props stand in: the book stack at the far-right hairpin, the stapler at the left hairpin, the
+ * eraser blocks at the near-left corner. Hairpins are 180° arcs, which is how the lap reaches 14.5 m on a desk that
+ * only measures 9.7 m as a plain ring — doubling back, not sharper corners.
+ */
+export const DESK_CIRCUIT: Circuit = {
+  start: [-1.55, 0.49], // start/finish line on the left link; the grid parks behind it, toward the near edge
+  legs: [
+    { kind: 'line', to: [-1.55, -0.48] }, // left link straight, North
+    { kind: 'arc', cx: -0.98, cz: -0.48, r: 0.57, fromDeg: 0, toDeg: 90 }, // Turn 1: far-left corner
+    { kind: 'line', to: [1.02, -1.05] }, // lane 1: far straight, East — the notebook road
+    { kind: 'arc', cx: 1.02, cz: -0.71, r: 0.34, fromDeg: 90, toDeg: 270 }, // hairpin A (right): the book stack
+    { kind: 'line', to: [-0.62, -0.37] }, // lane 2: interior straight, West
+    { kind: 'arc', cx: -0.62, cz: -0.03, r: 0.34, fromDeg: 270, toDeg: 90 }, // hairpin B (left): the stapler corner
+    { kind: 'line', to: [1.02, 0.31] }, // lane 3: interior straight, East — the ruler bridge and pen rail chute
+    { kind: 'arc', cx: 1.02, cz: 0.65, r: 0.34, fromDeg: 90, toDeg: 270 }, // hairpin C (right): the tape dispenser
+    { kind: 'line', to: [-1.05, 0.99] }, // lane 4: near straight, West
+    { kind: 'arc', cx: -1.05, cz: 0.49, r: 0.5, fromDeg: 270, toDeg: 360 }, // Turn 6: eraser chicane corner, back North
+  ],
+};
+
 const TARGET_SPACING = 0.05;
+/** How far along the loop a checkpoint may slide to find straight road (§7.1). */
+const GATE_PLACEMENT_SEARCH = 0.5;
+/** The arc over which a gate's spot is judged straight (§8.2). */
+const GATE_CURVATURE_ARC = 0.45;
 
 export interface TrackSample {
   x: number;
@@ -80,37 +104,10 @@ export interface Gate {
 export interface TrackOptions {
   /** checkpoint gates evenly spaced around the loop (§7.1) */
   checkpoints: number;
-  /** half the width of a gate line, measured from the centreline */
+  /** half the width a gate line wants, measured from the centreline */
   gateHalfSpan: number;
-}
-
-/**
- * Centripetal Catmull-Rom through a closed control loop. Centripetal parameterisation (alpha 0.5) avoids
- * the cusps and overshoot that uniform parameterisation produces on hand-authored, unevenly spaced points.
- * `t` is the arc fraction along the p1→p2 segment.
- */
-function splinePoint(p0: Vec2, p1: Vec2, p2: Vec2, p3: Vec2, t: number): Vec2 {
-  const knot = (a: Vec2, b: Vec2): number => Math.sqrt(Math.hypot(b.x - a.x, b.z - a.z));
-  const t0 = 0;
-  const t1 = t0 + knot(p0, p1);
-  const t2 = t1 + knot(p1, p2);
-  const t3 = t2 + knot(p2, p3);
-  const u = t1 + t * (t2 - t1);
-
-  const lerp = (a: Vec2, b: Vec2, s: number): Vec2 => ({
-    x: a.x + (b.x - a.x) * s,
-    z: a.z + (b.z - a.z) * s,
-  });
-
-  const guard = (span: number): number => (Math.abs(span) < 1e-6 ? 0 : span);
-  const ratio = (num: number, den: number): number => (den === 0 ? 0 : num / den);
-
-  const a1 = lerp(p0, p1, ratio(u - t0, guard(t1 - t0)));
-  const a2 = lerp(p1, p2, ratio(u - t1, guard(t2 - t1)));
-  const a3 = lerp(p2, p3, ratio(u - t2, guard(t3 - t2)));
-  const b1 = lerp(a1, a2, ratio(u - t0, guard(t2 - t0)));
-  const b2 = lerp(a2, a3, ratio(u - t1, guard(t3 - t1)));
-  return lerp(b1, b2, ratio(u - t1, guard(t2 - t1)));
+  /** the desk: a gate line runs across the lane but never off the table, so pass the desk rectangle (clearance 0) */
+  bounds: DeskBounds;
 }
 
 /** sim heading convention: forward = (sin h, -cos h), so h = atan2(dx, -dz) */
@@ -118,52 +115,85 @@ function headingFromDelta(dx: number, dz: number): number {
   return Math.atan2(dx, -dz);
 }
 
-export function createTrack(options: TrackOptions): Track {
-  const controls = CONTROL_POINTS.map(([x, z]) => ({ x, z }));
-  const n = controls.length;
+/**
+ * How sharp the road is at one sample: heading turn per metre, measured over an arc centred on the sample. One
+ * definition of "how sharp is this corner", shared by gate placement, the corner speed limits (§8.2) and the tests.
+ */
+export function trackCurvatureAt(track: Pick<Track, 'samples' | 'spacing'>, index: number, arc = 0.45): number {
+  const span = Math.max(1, Math.round(arc / 2 / track.spacing));
+  const n = track.samples.length;
+  const before = track.samples[(index - span + n) % n]!;
+  const after = track.samples[(index + span) % n]!;
+  const turn = Math.abs(
+    ((after.heading - before.heading + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI,
+  );
+  return turn / (span * 2 * track.spacing);
+}
 
-  // dense evaluation
-  const dense: Vec2[] = [];
-  for (let i = 0; i < n; i++) {
-    const p0 = controls[(i - 1 + n) % n]!;
-    const p1 = controls[i]!;
-    const p2 = controls[(i + 1) % n]!;
-    const p3 = controls[(i + 2) % n]!;
-    for (let k = 0; k < SUBDIVISIONS; k++) {
-      dense.push(splinePoint(p0, p1, p2, p3, k / SUBDIVISIONS));
+export function createTrack(options: TrackOptions): Track {
+  return createTrackFromCircuit(DESK_CIRCUIT, options);
+}
+
+/** Exposed so `tools/circuit-lab.ts` can measure a candidate circuit before it is committed. */
+export function createTrackFromCircuit(circuit: Circuit, options: TrackOptions): Track {
+  /**
+   * The path is built exactly from its legs: straight lines and circular arcs joined where an arc's entry heading
+   * matches the line it leaves. A fitted spline is what M2 used, and it *cuts* authored arcs — a 0.34 m hairpin
+   * measured 5.9 m⁻¹ through Catmull-Rom, a corner the car cannot take above a crawl — which would make the authored
+   * radius a fiction. With an exact path the `r` in the leg list is the radius a driver actually gets, and corner
+   * speed follows from it directly (§8.2).
+   */
+  const pointOnArc = (leg: Extract<Leg, { kind: 'arc' }>, headingDeg: number): Vec2 => {
+    const h = (headingDeg * Math.PI) / 180;
+    const side = leg.toDeg >= leg.fromDeg ? -1 : 1; // right turn: centre on the car's inside; left turn: the other side
+    return { x: leg.cx + side * leg.r * Math.cos(h), z: leg.cz + side * leg.r * Math.sin(h) };
+  };
+
+  interface Span {
+    leg: Leg;
+    from: Vec2;
+    startS: number;
+    length: number;
+  }
+
+  const spans: Span[] = [];
+  let cursor = { x: circuit.start[0]!, z: circuit.start[1]! };
+  for (const leg of circuit.legs) {
+    const startS = spans.reduce((n, sp) => n + sp.length, 0);
+    if (leg.kind === 'line') {
+      const to = { x: leg.to[0]!, z: leg.to[1]! };
+      spans.push({ leg, from: cursor, startS, length: Math.hypot(to.x - cursor.x, to.z - cursor.z) });
+      cursor = to;
+    } else {
+      const arcLength = (leg.r * Math.abs(leg.toDeg - leg.fromDeg) * Math.PI) / 180;
+      spans.push({ leg, from: pointOnArc(leg, leg.fromDeg), startS, length: arcLength });
+      cursor = pointOnArc(leg, leg.toDeg);
     }
   }
+  const length = spans.reduce((n, sp) => n + sp.length, 0);
 
-  // cumulative arc length, including the closing segment
-  const cumulative: number[] = [0];
-  for (let i = 1; i < dense.length; i++) {
-    const a = dense[i - 1]!;
-    const b = dense[i]!;
-    cumulative.push(cumulative[i - 1]! + Math.hypot(b.x - a.x, b.z - a.z));
-  }
-  const last = dense[dense.length - 1]!;
-  const first = dense[0]!;
-  const length = cumulative[dense.length - 1]! + Math.hypot(first.x - last.x, first.z - last.z);
-
-  // resample at even spacing so index ↔ arc length is exact
+  // resample at even spacing: sample index and arc length agree exactly
   const count = Math.max(8, Math.round(length / TARGET_SPACING));
   const spacing = length / count;
   const samples: TrackSample[] = [];
-  let cursor = 0;
   for (let i = 0; i < count; i++) {
     const s = i * spacing;
-    while (cursor + 1 < dense.length && cumulative[cursor + 1]! < s) cursor++;
-    const a = dense[cursor]!;
-    const b = dense[Math.min(cursor + 1, dense.length - 1)]!;
-    const segLen = Math.hypot(b.x - a.x, b.z - a.z);
-    const t = segLen > 1e-9 ? Math.min(1, Math.max(0, (s - cumulative[cursor]!) / segLen)) : 0;
-    samples.push({ x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t, s, heading: 0 });
-  }
-
-  for (let i = 0; i < samples.length; i++) {
-    const prev = samples[(i - 1 + samples.length) % samples.length]!;
-    const next = samples[(i + 1) % samples.length]!;
-    samples[i]!.heading = headingFromDelta(next.x - prev.x, next.z - prev.z);
+    const span = spans.find((sp) => s < sp.startS + sp.length) ?? spans[spans.length - 1]!;
+    const u = span.length > 1e-9 ? (s - span.startS) / span.length : 0;
+    const leg = span.leg;
+    if (leg.kind === 'line') {
+      const to = { x: leg.to[0]!, z: leg.to[1]! };
+      samples.push({
+        x: span.from.x + (to.x - span.from.x) * u,
+        z: span.from.z + (to.z - span.from.z) * u,
+        s,
+        heading: headingFromDelta(to.x - span.from.x, to.z - span.from.z),
+      });
+    } else {
+      const headingDeg = leg.fromDeg + (leg.toDeg - leg.fromDeg) * u;
+      const p = pointOnArc(leg, headingDeg);
+      samples.push({ x: p.x, z: p.z, s, heading: (headingDeg * Math.PI) / 180 });
+    }
   }
 
   const half = length / 2;
@@ -173,27 +203,80 @@ export function createTrack(options: TrackOptions): Track {
     return Math.min(samples.length - 1, Math.max(0, Math.round(wrapped / spacing)));
   };
 
-  // gate lines across the desk: evenly spaced checkpoints, then the finish line at s = 0 (§7.1)
+  /** Heading turn per metre over `arc` metres of the loop: how sharp the road is at a sample. */
+  const curvatureAt = (index: number, arc: number): number => trackCurvatureAt({ samples, spacing }, index, arc);
+
+  /**
+   * The straightest piece of road near an arc position. Gates belong on a straight on purpose: a gate line across the
+   * outside of a corner, or across a chicane apex, is one the fast line through that corner drives around, and losing
+   * a lap for driving a corner well is a bug players cannot see. The search walks outward from the target in both
+   * directions, so a gate only moves when its own spot is genuinely cornered, and moves as little as it has to: the
+   * lap is meant to stay evenly divided.
+   */
+  const straightestNear = (s: number, search: number): TrackSample => {
+    const target = indexAtS(s);
+    const window = Math.max(1, Math.round(search / spacing));
+    let best = samples[target]!;
+    let bestSharpness = curvatureAt(target, GATE_CURVATURE_ARC);
+    for (let step = 1; step <= window; step++) {
+      for (const i of [(target + step) % samples.length, (target - step + samples.length) % samples.length]) {
+        const sharpness = curvatureAt(i, GATE_CURVATURE_ARC);
+        if (sharpness < bestSharpness - 1e-9) {
+          bestSharpness = sharpness;
+          best = samples[i]!;
+        }
+      }
+    }
+    return best;
+  };
+
+  /**
+   * How far along a direction a point may travel before it leaves the desk. A gate that reaches an edge stops there,
+   * flush with it: a gate line spanning the whole desk cannot be driven around, which is what makes running wide a
+   * corner-cutting tactic rather than a way of cheating a checkpoint.
+   */
+  const roomToEdge = (p: number, direction: number, half: number): number => {
+    if (direction > 1e-9) return (half - p) / direction;
+    if (direction < -1e-9) return (-half - p) / direction;
+    return Infinity;
+  };
+
+  const gateSpan = (sample: TrackSample, right: Vec2): { forward: number; back: number } => {
+    const limit = options.bounds;
+    const forward = Math.min(
+      options.gateHalfSpan,
+      roomToEdge(sample.x, right.x, limit.halfX),
+      roomToEdge(sample.z, right.z, limit.halfZ),
+    );
+    const back = Math.min(
+      options.gateHalfSpan,
+      roomToEdge(sample.x, -right.x, limit.halfX),
+      roomToEdge(sample.z, -right.z, limit.halfZ),
+    );
+    return { forward: Math.max(0, forward), back: Math.max(0, back) };
+  };
+
+  // gate lines across the desk: evenly spaced checkpoints, each slid onto the straightest road nearby, then the
+  // finish line at s = 0 (§7.1)
   const gates: Gate[] = [];
-  const buildGate = (s: number, kind: 'checkpoint' | 'finish', number: number): Gate => {
-    const index = indexAtS(s);
-    const sample = samples[index]!;
+  const buildGate = (sample: TrackSample, index: number, kind: 'checkpoint' | 'finish', number: number): Gate => {
     const right = { x: Math.cos(sample.heading), z: Math.sin(sample.heading) };
-    const span = options.gateHalfSpan;
+    const span = gateSpan(sample, right);
     return {
       kind,
       number,
-      s,
+      s: sample.s,
       index,
-      a: { x: sample.x - right.x * span, z: sample.z - right.z * span },
-      b: { x: sample.x + right.x * span, z: sample.z + right.z * span },
+      a: { x: sample.x - right.x * span.back, z: sample.z - right.z * span.back },
+      b: { x: sample.x + right.x * span.forward, z: sample.z + right.z * span.forward },
       forward: { x: Math.sin(sample.heading), z: -Math.cos(sample.heading) },
     };
   };
   for (let k = 1; k <= options.checkpoints; k++) {
-    gates.push(buildGate((length * k) / (options.checkpoints + 1), 'checkpoint', k));
+    const at = straightestNear((length * k) / (options.checkpoints + 1), GATE_PLACEMENT_SEARCH);
+    gates.push(buildGate(at, indexAtS(at.s), 'checkpoint', k));
   }
-  gates.push(buildGate(0, 'finish', 0));
+  gates.push(buildGate(samples[0]!, 0, 'finish', 0));
 
   return {
     samples,

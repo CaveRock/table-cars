@@ -29,6 +29,12 @@ export function createCar(
     y: CFG.desk.topY,
     vy: 0,
     grounded: true,
+    airTime: 0,
+    surfaceId: null,
+    surfaceKind: null,
+    surfaceHeight: 0,
+    surfaceGripMul: 1,
+    landingUntil: 0,
     vLong: 0,
     vLat: 0,
     sliding: 0,
@@ -41,8 +47,10 @@ export function createCar(
     trackS: start?.s ?? 0,
     laps: 0,
     nextGate: 0,
+    gateSides: [],
     lapArmed: false,
     lapClean: true,
+    missedGates: [],
     lapStartedAt: 0,
     lastLap: 0,
     bestLap: 0,
@@ -50,32 +58,66 @@ export function createCar(
     wrongWayUntil: 0,
     oov: 0,
     onScreen: true,
+    human: true,
+    assist: 0,
+    teetering: false,
+    falling: false,
   };
 }
 
-/** Car dynamics (§8.3). Mutates the car in place; pure with respect to everything else. */
-export function stepCar(car: CarState, intent: Intent, dt: number, time: number): void {
+/**
+ * What the car's tyres are doing this step (§8.3): `gripMul` is the stationery under it (1 for bare desk, more for
+ * paper and ruler, much less for ink), and `airborne` means it is in the air after a jump, where it keeps its
+ * momentum but barely pulls or steers.
+ */
+export interface DriveSurface {
+  gripMul: number;
+  airborne: boolean;
+}
+
+const DESK: DriveSurface = { gripMul: 1, airborne: false };
+
+/**
+ * Car dynamics (§8.3). Mutates the car in place; pure with respect to everything else.
+ * `assist` is the live catch-up-assist strength 0..1 (§5.5): it lifts top speed, throttle and grip in proportion,
+ * never steering authority, so an assisted car stays predictable.
+ */
+export function stepCar(
+  car: CarState,
+  intent: Intent,
+  dt: number,
+  time: number,
+  surface: DriveSurface = DESK,
+  assist = 0,
+): void {
+  const boost = CFG.assist;
+  const topSpeed = C.topSpeed * (1 + assist * (boost.speedMul - 1));
+  const accelMul = 1 + assist * (boost.accelMul - 1);
+
+  const traction = surface.airborne ? CFG.props.airTraction : surface.gripMul;
+  const grip = C.baseGrip * surface.gripMul * (1 + assist * (boost.gripMul - 1)) * (surface.airborne ? 0 : 1);
+
   // --- 1. longitudinal forces, applied along the current heading
   const f0 = forwardOf(car.heading);
   const r0 = rightOf(car.heading);
   let vLong = car.vx * f0.x + car.vz * f0.z;
   let vLat = car.vx * r0.x + car.vz * r0.z;
 
-  if (intent.throttle > 0) vLong += intent.throttle * C.accel * dt;
+  if (intent.throttle > 0) vLong += intent.throttle * C.accel * accelMul * traction * dt;
   if (intent.brake > 0) {
-    if (vLong > 0.02) vLong -= intent.brake * C.brakeForce * dt;
-    else vLong -= intent.brake * C.accel * C.reverseAccelMul * dt;
+    if (vLong > 0.02) vLong -= intent.brake * C.brakeForce * traction * dt;
+    else vLong -= intent.brake * C.accel * C.reverseAccelMul * traction * dt;
   }
   vLong -= C.drag * vLong * dt;
-  vLong = Math.min(C.topSpeed, Math.max(-C.maxReverse, vLong));
+  vLong = Math.min(topSpeed, Math.max(-C.maxReverse, vLong));
 
   // recompose in the same frame it was taken from: the world velocity must not rotate with the car
   car.vx = vLong * f0.x + vLat * r0.x;
   car.vz = vLong * f0.z + vLat * r0.z;
 
-  // --- 2. steering: authority falls off at a standstill, flips in reverse, halved by hit stun (§8.5)
+  // --- 2. steering: authority falls off at a standstill, flips in reverse, halved by hit stun, mostly lost in the air
   const stunActive = time - car.lastHit < C.hitStun;
-  const authority = stunActive ? 0.5 : 1;
+  const authority = (stunActive ? 0.5 : 1) * (surface.airborne ? CFG.props.airSteering : 1);
   const speedFactor = Math.min(1, Math.abs(vLong) / C.steerRefSpeed);
   const dir = vLong < -0.02 ? -1 : 1;
   const yawTarget = intent.steer * C.maxYawRate * speedFactor * dir * authority;
@@ -90,27 +132,28 @@ export function stepCar(car: CarState, intent: Intent, dt: number, time: number)
   const maxSlip = C.slipRatio * Math.abs(vLong);
   car.sliding = Math.max(0, Math.abs(vLat) - maxSlip);
 
-  // slide assist nudges the nose back toward the velocity direction instead of spinning the car out
+  // slide assist nudges the nose back toward the velocity direction instead of spinning the car out. It is grip
+  // doing the work, so a low-grip surface gives up proportionally more of it (§8.3).
   if (car.sliding > 1e-4 && vLong > 0.05) {
     const slipAngle = Math.atan2(vLat, vLong);
     const strength = Math.min(1, car.sliding / Math.max(maxSlip, 1e-3));
     const clamped = Math.max(-0.7, Math.min(0.7, slipAngle));
-    car.heading += clamped * C.slideAlignRate * strength * dt;
+    car.heading += clamped * C.slideAlignRate * strength * Math.min(1, surface.gripMul) * dt;
     frame = frameOf(car.heading);
     vLong = car.vx * frame.f.x + car.vz * frame.f.z;
     vLat = car.vx * frame.r.x + car.vz * frame.r.z;
   }
 
-  vLat *= Math.exp(-C.baseGrip * dt);
+  vLat *= Math.exp(-grip * dt);
 
   car.vx = vLong * frame.f.x + vLat * frame.r.x;
   car.vz = vLong * frame.f.z + vLat * frame.r.z;
 
   // total speed is capped, not just the forward component: a slide can never be used to go faster than
-  // top speed
+  // top speed (assist raises that cap, §5.5 — it never raises it beyond its stated +15 %)
   const totalSpeed = Math.hypot(car.vx, car.vz);
-  if (totalSpeed > C.topSpeed) {
-    const scale = C.topSpeed / totalSpeed;
+  if (totalSpeed > topSpeed) {
+    const scale = topSpeed / totalSpeed;
     car.vx *= scale;
     car.vz *= scale;
   }
@@ -119,10 +162,8 @@ export function stepCar(car: CarState, intent: Intent, dt: number, time: number)
   car.pos.x += car.vx * dt;
   car.pos.z += car.vz * dt;
 
-  // --- 5. vertical: flat desk until props exist (M4)
-  car.y = CFG.desk.topY;
-  car.vy = 0;
-  car.grounded = true;
+  // vertical state is not resolved here: it belongs to the stationery under and around the car, which is the props
+  // layer's job (§8.3, §8.4). See `resolveVertical` and `resolvePropContacts` in sim/props.ts.
 
   car.vLong = vLong;
   car.vLat = vLat;

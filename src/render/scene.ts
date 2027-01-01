@@ -1,16 +1,21 @@
 import * as THREE from 'three';
 import { createDeskVisual, type DeskVisual } from './deskMesh';
+import { createKerbVisual, type KerbVisual } from './kerbMesh';
+import { createPropsVisual, type PropsVisual } from './propMesh';
 import { createTrackVisual, type TrackVisual } from './trackMesh';
+import type { PropDef } from '../sim/props';
 import type { Track } from '../sim/track';
 
 export interface World {
   scene: THREE.Scene;
   desk: DeskVisual;
   circuit: TrackVisual;
+  kerbs: KerbVisual;
+  props: PropsVisual;
 }
 
 /** Scene assembly: lighting + the desk diorama (§10). */
-export function createWorld(track: Track): World {
+export function createWorld(track: Track, props: PropDef[]): World {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x0d1116);
 
@@ -31,5 +36,11 @@ export function createWorld(track: Track): World {
   const circuit = createTrackVisual(track);
   scene.add(circuit.group);
 
-  return { scene, desk, circuit };
+  const kerbs = createKerbVisual(track, props);
+  scene.add(kerbs.group);
+
+  const propsVisual = createPropsVisual(props);
+  scene.add(propsVisual.group);
+
+  return { scene, desk, circuit, kerbs, props: propsVisual };
 }

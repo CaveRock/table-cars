@@ -4,36 +4,74 @@ import type { SimState } from './state';
 import type { Gate, Track } from './track';
 import type { CarState, Vec2 } from './types';
 
-/** Signed 2D cross product in the x–z plane. */
-function cross(ax: number, az: number, bx: number, bz: number): number {
-  return ax * bz - az * bx;
+/** -1 before the gate line, +1 past it, 0 standing on it. Signed distance along the racing direction. */
+function sideOfGate(at: Vec2, gate: Gate): number {
+  const value =
+    (at.x - gate.a.x) * gate.forward.x +
+    (at.z - gate.a.z) * gate.forward.z;
+  if (value > 1e-9) return 1;
+  if (value < -1e-9) return -1;
+  return 0;
 }
 
 /**
- * Does the car's step from → to sweep across the gate line? A position test would miss a car that crosses and
- * comes back inside one step, and it cannot tell direction, so both segments are tested properly (§7.1).
+ * Did the car's step pass *between the ends* of the gate line, rather than around one of them? Both segments have to
+ * straddle each other, which is what makes running wide around a checkpoint cost the lap instead of being free (§7.1).
  */
-function crossesGate(from: Vec2, to: Vec2, gate: Gate): boolean {
+function passesBetweenEnds(from: Vec2, to: Vec2, gate: Gate): boolean {
   const dx = to.x - from.x;
   const dz = to.z - from.z;
   const gx = gate.b.x - gate.a.x;
   const gz = gate.b.z - gate.a.z;
+  if (Math.hypot(gx, gz) < 1e-9) return false;
 
-  const d1 = cross(dx, dz, gate.a.x - from.x, gate.a.z - from.z);
-  const d2 = cross(dx, dz, gate.b.x - from.x, gate.b.z - from.z);
-  if (Math.sign(d1) === Math.sign(d2)) return false; // whole gate line on one side of the car's path
+  const side = (value: number): number => (value > 1e-9 ? 1 : value < -1e-9 ? -1 : 0);
+  const ends = [
+    side(dx * (gate.a.z - from.z) - dz * (gate.a.x - from.x)),
+    side(dx * (gate.b.z - from.z) - dz * (gate.b.x - from.x)),
+  ];
+  const path = [
+    side(gx * (from.z - gate.a.z) - gz * (from.x - gate.a.x)),
+    side(gx * (to.z - gate.a.z) - gz * (to.x - gate.a.x)),
+  ];
+  return ends[0] !== 0 && ends[1] !== 0 && ends[0] !== ends[1] && path[0] !== path[1];
+}
 
-  const d3 = cross(gx, gz, from.x - gate.a.x, from.z - gate.a.z);
-  const d4 = cross(gx, gz, to.x - gate.a.x, to.z - gate.a.z);
-  return Math.sign(d3) !== Math.sign(d4);
+/**
+ * Remembers which side of every gate line a car starts on, so the first crossing it makes is a real crossing and
+ * not a side guessed from a standing start (§7.1).
+ */
+export function seedGateSides(car: CarState, track: Track): void {
+  car.gateSides = track.gates.map((gate) => sideOfGate(car.pos, gate));
+}
+
+/** One flag per checkpoint gate: true when this lap attempt skipped it. HUD-only read-out (§12). */
+function ensureMissedGates(car: CarState, total: number): void {
+  if (car.missedGates.length !== total) car.missedGates = new Array(total).fill(false);
+}
+
+function resetMissedGates(car: CarState, total: number): void {
+  ensureMissedGates(car, total);
+  car.missedGates.fill(false);
+}
+
+/** The gates between what the car owed and what it actually crossed are the ones it missed. */
+function flagMissedGates(car: CarState, total: number, owed: number, crossed: number): void {
+  ensureMissedGates(car, total);
+  for (let k = Math.max(0, owed); k < Math.min(total, crossed); k++) car.missedGates[k] = true;
 }
 
 /**
  * Gate crossings and lap counting (§7.1). `from` is where the car stood at the start of this sim step.
  *
- * Gates must be crossed in order and in the correct direction. Cutting a corner and missing a gate does not
- * teleport the car or stop it — it makes that lap not count, flashes MISSED GATE, and the gates reset for the
- * next lap attempt. Driving backwards through a gate does nothing except flash WRONG WAY.
+ * A crossing is the car's step *segment* meeting the gate line between its ends, which is what makes running wide
+ * around a checkpoint cost the lap instead of being free. Sides are remembered per gate so that a car landing
+ * exactly on a line, stopping on it, or edging back and forth over it can never count the same crossing twice —
+ * and so that crossing a gate line's infinite extension on the far side of the desk, which happens constantly on a
+ * closed loop, is not mistaken for a checkpoint.
+ *
+ * Gates must be crossed in order and in the correct direction: missing one does not teleport or stop the car, it voids
+ * that lap and flashes MISSED GATE; driving backwards through one does nothing except flash WRONG WAY.
  */
 export function updateRaceProgress(car: CarState, track: Track, from: Vec2, time: number): void {
   if (car.state !== 'live') return;
@@ -43,44 +81,59 @@ export function updateRaceProgress(car: CarState, track: Track, from: Vec2, time
 
   const checkpoints = track.gates.length - 1;
 
-  for (let g = 0; g < checkpoints; g++) {
+  for (let g = 0; g < track.gates.length; g++) {
     const gate = track.gates[g]!;
-    if (!crossesGate(from, car.pos, gate)) continue;
-    if (dx * gate.forward.x + dz * gate.forward.z <= 0) {
+    const before = car.gateSides[g] ?? 0;
+    const now = sideOfGate(car.pos, gate);
+    car.gateSides[g] = now;
+
+    // standing on the line (now === 0) counts as a crossing only if the car arrived from a definite side, because
+    // that arrival is the crossing; leaving a line it was already standing on is not a new one
+    const arrivedOnLine = now === 0 && before !== 0;
+    const flipped = now !== 0 && before !== 0 && before !== now;
+    if (!arrivedOnLine && !flipped) continue;
+    if (!passesBetweenEnds(from, car.pos, gate)) continue; // it went around an end: no crossing here
+
+    const forwards = dx * gate.forward.x + dz * gate.forward.z > 0;
+    if (!forwards) {
       car.wrongWayUntil = time + CFG.race.flashTime;
       continue;
     }
-    if (g !== car.nextGate) car.lapClean = false; // a gate was skipped: this lap will not count
-    car.nextGate = g + 1;
-  }
 
-  const finish = track.gates[checkpoints]!;
-  if (!crossesGate(from, car.pos, finish)) return;
-  if (dx * finish.forward.x + dz * finish.forward.z <= 0) {
-    car.wrongWayUntil = time + CFG.race.flashTime;
-    return;
-  }
+    if (gate.kind === 'checkpoint') {
+      if (g !== car.nextGate) {
+        car.lapClean = false; // a gate before this one was never crossed: this lap will not count
+        car.missedGateUntil = time + CFG.race.flashTime;
+        flagMissedGates(car, checkpoints, car.nextGate, g);
+      }
+      car.nextGate = g + 1;
+      continue;
+    }
 
-  if (!car.lapArmed) {
-    // the grid sits behind the line, so the first crossing starts lap 1 instead of finishing one
-    car.lapArmed = true;
+    // the finish line
+    if (!car.lapArmed) {
+      // the grid sits behind the line, so the first crossing starts lap 1 instead of finishing one
+      car.lapArmed = true;
+      car.nextGate = 0;
+      car.lapClean = true;
+      resetMissedGates(car, checkpoints);
+      car.lapStartedAt = time;
+      continue;
+    }
+
+    if (car.lapClean && car.nextGate >= checkpoints) {
+      car.laps += 1;
+      car.lastLap = time - car.lapStartedAt;
+      car.bestLap = car.bestLap > 0 ? Math.min(car.bestLap, car.lastLap) : car.lastLap;
+    } else {
+      car.missedGateUntil = time + CFG.race.flashTime;
+    }
+
     car.nextGate = 0;
     car.lapClean = true;
+    resetMissedGates(car, checkpoints);
     car.lapStartedAt = time;
-    return;
   }
-
-  if (car.lapClean && car.nextGate >= checkpoints) {
-    car.laps += 1;
-    car.lastLap = time - car.lapStartedAt;
-    car.bestLap = car.bestLap > 0 ? Math.min(car.bestLap, car.lastLap) : car.lastLap;
-  } else {
-    car.missedGateUntil = time + CFG.race.flashTime;
-  }
-
-  car.nextGate = 0;
-  car.lapClean = true;
-  car.lapStartedAt = time;
 }
 
 /**

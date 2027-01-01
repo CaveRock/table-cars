@@ -21,6 +21,18 @@ export interface Telemetry {
   gatesTotal: number;
   lapClean: boolean;
   bestLap: number;
+  /** stationery read-out (§7.3–§8.5): what the car is standing on, and what the heat has done to it */
+  surface: string;
+  height: number;
+  airborne: boolean;
+  /** the car is teetering on the desk edge: 1–2 support samples left (§8.6) */
+  teetering: boolean;
+  propHits: number;
+  /** car↔car impacts this heat (§8.5) */
+  carHits: number;
+  /** cars eliminated by falling off the table this heat (§8.6) */
+  falls: number;
+  airJumps: number;
 }
 
 export interface StandingRow {
@@ -43,9 +55,15 @@ export interface StandingRow {
   /** the lap so far skipped a gate, so it will not count (§7.1) */
   missedGate: boolean;
   wrongWay: boolean;
+  /** which checkpoint gates this lap attempt has crossed, skipped, and still owes, for the chip strip (§12) */
+  nextGate: number;
+  gatesTotal: number;
+  missedGates: boolean[];
   onScreen: boolean;
   oov: number;
   outOfViewWarning: boolean;
+  /** catch-up assist is active for this car (§5.5): the standings tag it in the car's colour (§12) */
+  assist: boolean;
 }
 
 export interface RaceResultRow {
@@ -62,14 +80,14 @@ export interface RaceResultRow {
 }
 
 const MODE_LABEL: Record<typeof CFG.desk.edgeMode, string> = {
-  walls: 'EDGES: WALLS (M2 placeholder)',
-  lethal: 'EDGES: LETHAL',
+  walls: 'EDGES: WALLS (containment test mode)',
+  lethal: 'EDGES: LETHAL (§8.6)',
   safe: 'EDGES: SAFE DESK',
 };
 
 const ORDINAL = ['1st', '2nd', '3rd', '4th'];
 
-function ordinal(n: number): string {
+export function ordinal(n: number): string {
   return ORDINAL[n - 1] ?? `${n}th`;
 }
 
@@ -87,6 +105,7 @@ export class Hud {
   private readonly mode = el('panel-mode');
   private readonly pausedPanel = el('paused');
   private readonly racePanel = el('raceover');
+  private readonly vignette = el('oov-vignette');
 
   setTitle(name: string, milestone: string): void {
     this.title.innerHTML = `<div class="name">${name}</div><div class="dim">${milestone}</div>`;
@@ -116,6 +135,14 @@ export class Hud {
     this.tele.style.display = visible ? 'block' : 'none';
   }
 
+  /**
+   * §5.4 as a picture: the frame edges go red while a live car sits off frame and its out-of-view clock runs, so the
+   * danger is visible without reading the standings. `level` is 0 (nothing) to 1 (about to lose the car).
+   */
+  setOutOfView(level: number): void {
+    this.vignette.style.opacity = Math.max(0, Math.min(1, level)).toFixed(2);
+  }
+
   setStandings(rows: StandingRow[]): void {
     const grace = CFG.visibility.grace;
     this.standings.innerHTML = rows
@@ -138,6 +165,11 @@ export class Hud {
             ? ''
             : `<span class="dim">off frame</span>`;
 
+        // §5.5: catch-up assist is a stated boost, so the standings say so in the car's own colour
+        const assist = row.assist
+          ? ` <span class="assist" style="color:${row.colour}">ASSIST</span>`
+          : '';
+
         const flags = [
           row.missedGate ? '<span class="warn">MISSED GATE</span>' : '',
           row.wrongWay ? '<span class="warn">WRONG WAY</span>' : '',
@@ -145,12 +177,27 @@ export class Hud {
           .filter(Boolean)
           .join(' ');
 
+        // §7.1 as a strip of chips: filled once crossed, outlined while it is the gate the car owes, red when skipped
+        const chips =
+          row.status === 'live'
+            ? Array.from({ length: row.gatesTotal }, (_, g) => {
+                const cls = row.missedGates[g]
+                  ? 'cp miss'
+                  : g < row.nextGate
+                    ? 'cp on'
+                    : g === row.nextGate
+                      ? 'cp next'
+                      : 'cp';
+                return `<span class="${cls}">${g + 1}</span>`;
+              }).join('')
+            : '';
+
         const line1 =
           `<span class="dot" style="color:${row.colour}">●</span> ` +
-          `${String(row.position).padStart(2, ' ')} ${ordinal(row.position)}  ${row.label}`;
+          `${String(row.position).padStart(2, ' ')} ${ordinal(row.position)}  ${row.label}${chips}`;
         const line2 =
           row.status === 'live'
-            ? `     lap ${row.lap}/${row.lapTarget} ${(row.lapFraction * 100).toFixed(0)}%  ${head} ${offFrame}`
+            ? `     lap ${row.lap}/${row.lapTarget} ${(row.lapFraction * 100).toFixed(0)}%  ${head} ${offFrame}${assist}`
             : `     lap ${row.lap}/${row.lapTarget}  ${status}`;
 
         return `<div>${line1}</div><div class="dim">${line2}</div>${flags ? `<div>${flags}</div>` : ''}`;
@@ -180,6 +227,8 @@ export class Hud {
 
   updateTelemetry(t: Telemetry): void {
     const slide = t.sliding > 0.02 ? '  <span class="warn">SLIDING</span>' : '';
+    const air = t.airborne ? '  <span class="warn">AIRBORNE</span>' : '';
+    const teeter = t.teetering ? '  <span class="warn">TEETERING</span>' : '';
     const gateState = t.lapClean ? `${t.gatesCleared}/${t.gatesTotal}` : 'lap void';
     this.tele.innerHTML =
       `fps        ${t.fps.toFixed(0).padStart(4)}   steps/frame ${t.simSteps}\n` +
@@ -187,8 +236,9 @@ export class Hud {
       `speed      ${(t.speed * 100).toFixed(1).padStart(6)} cm/s   (${t.speed.toFixed(2)} m/s)\n` +
       `v long     ${t.vLong.toFixed(3).padStart(7)}   v lat ${t.vLat.toFixed(3).padStart(7)}${slide}\n` +
       `pos        x ${t.x.toFixed(3)}  z ${t.z.toFixed(3)}   heading ${t.headingDeg.toFixed(1)}°\n` +
+      `standing   ${t.surface.padEnd(14)} ${(t.height * 100).toFixed(1).padStart(5)} cm${air}${teeter}\n` +
       `lap        ${t.lap}/${t.lapTarget}  gates ${gateState}  best ${t.bestLap.toFixed(1)}s\n` +
-      `desk hits  ${t.contacts}   leader changes ${t.leaderChanges}`;
+      `car hits   ${t.carHits}   stationery hits ${t.propHits}   jumps ${t.airJumps}   falls ${t.falls}   leader changes ${t.leaderChanges}`;
   }
 
   setPaused(paused: boolean, reason?: string): void {

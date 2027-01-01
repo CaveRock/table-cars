@@ -11,35 +11,31 @@ export interface DeskContact {
   teetering: boolean;
 }
 
-function insideDesk(x: number, z: number): boolean {
-  return x >= -CFG.desk.halfX && x <= CFG.desk.halfX && z >= -CFG.desk.halfZ && z <= CFG.desk.halfZ;
-}
-
 /**
- * Desk boundary handling.
+ * Desk boundary handling for the containment modes.
  *
- * - edgeMode 'walls'  (M2 placeholder): the perimeter behaves as solid bumpers so the field can be driven
- *   and tuned before fall/teeter logic lands.
- * - edgeMode 'safe'   (§7.6): same containment, reported as a rescue rather than a wall hit.
- * - edgeMode 'lethal' (§8.6): support test only. Teeter/fall resolution is filled in by M5.
+ * - edgeMode 'lethal' (spec default, §8.6 — live since M5): no containment at all. The support test,
+ *   teetering and falling are owned by `sim/fall.ts`, and this function does nothing in that mode.
+ * - edgeMode 'walls'  : solid bumper containment. No longer a game mode — kept so the §8.5 impact/scrape
+ *   rules stay testable against a desk that cannot kill.
+ * - edgeMode 'safe'   (§7.6): containment now; the rescue rule (`rescue()`, §8.6) lands with SAFE DESK in M6.
  *
  * Impacts are split from scrapes (§8.5): only a contact with real closing speed bounces and stuns, so a car
  * running along an edge does not sit in permanent hit stun.
  */
-export function resolveDeskEdges(car: CarState, time: number): DeskContact {
-  const corners = carCorners(car);
-  const insideCount = corners.reduce((n, c) => (insideDesk(c.x, c.z) ? n + 1 : n), 0);
+export type DeskEdgeMode = 'walls' | 'lethal' | 'safe';
 
-  if (CFG.desk.edgeMode === 'lethal') {
-    // TODO(M5): teetering (1-2 contacts) -> rattle + halved grip; 0 contacts -> falling + elimination.
-    return {
-      hit: false,
-      scraped: false,
-      fell: insideCount === 0,
-      teetering: insideCount > 0 && insideCount < corners.length,
-    };
+export function resolveDeskEdges(
+  car: CarState,
+  time: number,
+  mode: DeskEdgeMode = CFG.desk.edgeMode,
+): DeskContact {
+  if (mode === 'lethal') {
+    // Lethal edges are not contained: sim/fall.ts decides who teeters and who falls.
+    return { hit: false, scraped: false, fell: false, teetering: false };
   }
 
+  const corners = carCorners(car);
   let minX = Infinity;
   let maxX = -Infinity;
   let minZ = Infinity;

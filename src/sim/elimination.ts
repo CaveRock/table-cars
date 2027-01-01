@@ -36,6 +36,7 @@ export function updateLeadership(state: SimState): void {
     state.leaderId = best.id;
     state.challengerId = -1;
     state.leaderChangedAt = state.time;
+    freezeOutOfView(state); // a camera pivot must not out anyone (§5.4)
     return;
   }
   if (best.id === current.id) {
@@ -58,7 +59,16 @@ export function updateLeadership(state: SimState): void {
     state.challengerId = -1;
     state.leaderChangedAt = state.time;
     state.leaderChanges++;
+    freezeOutOfView(state); // the frame is about to pivot: nobody's clock runs during it (§5.4a)
   }
+}
+
+/** Pause the whole field's out-of-view clocks for `pauseOnEvent` seconds (§5.4). */
+function freezeOutOfView(state: SimState): void {
+  state.oovFreezeUntil = Math.max(
+    state.oovFreezeUntil,
+    state.time + CFG.visibility.pauseOnEvent,
+  );
 }
 
 export function leaderOf(state: SimState): CarState | undefined {
