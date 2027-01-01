@@ -149,8 +149,10 @@ export function updateRaceState(state: SimState): void {
     car.finishedAt = state.time;
     car.finishPosition = ++state.finishedCount;
     if (state.winnerId < 0) state.winnerId = car.id;
-    // the camera pivots to whoever is left; hold the out-of-view timers through it (§5.4)
-    state.oovFreezeUntil = state.time + CFG.visibility.pauseOnEvent;
+    // the camera pivots to whoever is left; hold the out-of-view timers through it (§5.4).
+    // The freeze is the §5.4 pause expressed in wall seconds at the heat's pace dial (§12): the out-of-view
+    // clock itself ticks at `speedScale` × its rates, so the same relative pause at every dial.
+    state.oovFreezeUntil = state.time + CFG.visibility.pauseOnEvent / state.speedScale;
   }
 
   const stillLive = liveCars(state.cars);
@@ -159,7 +161,10 @@ export function updateRaceState(state: SimState): void {
     return;
   }
 
-  if (state.time >= CFG.race.timeCap) {
+  // The cap is a *race structure*, not a stopwatch (§6.2): it bounds the heat the §14 car would run, so the
+  // lap goal stays reachable at every pace the dial offers. At 50 % the field gets twice the wall-clock;
+  // at 100 % this is exactly `race.timeCap` again, unchanged from M6.
+  if (state.time >= CFG.race.timeCap / state.speedScale) {
     for (const car of stillLive) {
       car.state = 'out';
       car.outReason = 'dnf';

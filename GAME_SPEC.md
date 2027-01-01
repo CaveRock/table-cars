@@ -7,7 +7,8 @@ table covered in stationery. The view is a fixed angled 3/4 (isometric-ish) came
 centres on the current leader at a fixed zoom** — the leader is always safe, and anyone who drops too
 far behind falls off the edge of the screen and is out of the race. Falling off the table is also out.
 
-**Implementation status**: M0–M6 complete, M7 (feel pass) begun with the audio system (§11) — desk diorama, fixed 3/4 camera and frame contract, two keyboard players, a
+**Implementation status**: M0-M6 complete, M7 (feel pass) delivered its audio system (§11), tuning pass, 4-player stress test and perf pass
+(§15/§16) — desk diorama, fixed 3/4 camera and frame contract, two keyboard players, a
 measured circuit with lap progress, leader-follow camera with hysteresis, standings with metre gaps, the stationery
 line-up with surfaces and jumps (M4), and since M5 real combat: car↔car shoving with the shove bonus, teetering and
 falling off the table, out-of-view elimination with the field freeze, the catch-up assist, and eliminated cars scored in
@@ -320,7 +321,8 @@ only way to be eliminated.
   retargets over ~0.5 s with the pause in §5.4.
 - **Race time cap (`race.timeCap = 120 s`)**: if the race is still running at 120 s, remaining live cars
   are scored by current progress and labelled `DNF (time)`. This keeps heats near the 60 s target even if
-  cars get stuck teetering on an edge.
+  cars get stuck teetering on an edge. The cap bounds *the §14 car's* race, so a heat run at the §12 pace dial gets
+  `race.timeCap / speedScale`: a 25 % dial is capped at 480 s, and the lap goal stays reachable at every setting (M7 tuning pass).
 - Results table: position, player + colour chip, laps completed, total time or time-out, gap to winner,
   best lap, elimination reason.
 
@@ -955,11 +957,11 @@ window resizing mid-race changes fairness — resizing during a race is blocked 
 | `fall.teeterMaxSupport` | 2 | support samples (of 6) at or below which a car teeters (§8.6) |
 | `fall.teeterGripMul` | 0.5 | grip multiplier while teetering (§8.6) |
 | `fall.tumbleSpin` | 3.2 rad/s² | angular acceleration while falling (§8.6) |
-| `oov.grace` | 3.00 s | out-of-view budget |
+| `oov.grace` | 3.00 s | out-of-view budget; at the §12 pace dial it drains and recovers at `speedScale ×` its rate, so the same metres cost the same relative seconds |
 | `oov.drain` | 1.00 /s | drain while out of frame |
 | `oov.recover` | 2.00 /s | recovery while in frame |
 | `oov.warnAt` | 0.15 s | warning threshold |
-| `oov.pauseOnEvent` | 0.30 s | timer freeze on leader change/airborne/elimination |
+| `oov.pauseOnEvent` | 0.30 s | timer freeze on leader change/airborne/elimination; a paced heat holds it for `pauseOnEvent / speedScale` of wall time (§12 × §5.4) |
 | `camera.mode` | `centroid` | what the frame is held on: the pack centroid (live) or the M5 leader rule (§5.2) |
 | `camera.frameOnDesk` | `false` | whether the frame is forbidden from hanging off the desk. Off: the cars decide where the frame sits (§5.2) |
 | `camera.deskVoidAllow` | 0 m | when `frameOnDesk` is on: how much of the frame may still hang past a desk edge (§5.1) |
@@ -978,7 +980,7 @@ window resizing mid-race changes fairness — resizing during a race is blocked 
 | `rescue.gripTime` | 0.4 s | how long the rescue grip penalty lasts (§7.6) |
 | `rescue.inset` | 0.06 m | how far inside the crossed edge a rescued car is re-projected (§8.6) |
 | `race.laps` | 4 | 1 / 4 / 8 selectable (4 ≈ 60 s at the 15.5 m target; ≈ 40 s on the 9.7 m M2/M3 loop) |
-| `race.timeCap` | 120 s | beyond this, live cars are scored `DNF (time)` |
+| `race.timeCap` | 120 s | beyond this, live cars are scored `DNF (time)`; a paced heat is capped at `timeCap / speedScale` (§12) |
 | `race.checkpoints` | 4 | gates between the start/finish line and the lap count; each is slid onto straight road |
 | `race.gateHalfSpan` | 0.45 m | half-width a gate line wants from the centreline, clamped flush to the desk edge (§7.1) |
 | `race.flashTime` | 1.2 s | how long `MISSED GATE` / `WRONG WAY` stays on screen |
@@ -1022,7 +1024,7 @@ not part of the tuning surface.
 | **M4** | Map props | Book ramps + jumps, ruler bridge, pen rails, eraser bumps, ink spill, solid obstacles — and the interior work that lengthens the lap from 9.7 m towards 15.5 m (§7.1) | ✅ verified — lap now **13.21 m** (four-lane serpentine, sharpest corner 2.94 m⁻¹), 69 unit tests, and a driven 4-lap heat on the furnished desk finishes in 36.2 s with 0 desk contacts, 0 prop hits and 8 jumps (`tools/heat-report.ts`). The polish pass is in too: kerb chevrons outside the tight corners, prop outlines and drag wear, car position chips, the standings' gate chip strip, scrub marks and puffs, off-frame arrows and the out-of-view vignette (§10, §12). Shortcuts exist as the two §7.3 lines rather than as extra roads — see §7.2 |
 | **M5** | Combat + elimination | Car↔car shoving with shove bonus, teeter/fall-off-table, out-of-view grace + arrows, catch-up assist, elimination in standings | ✅ verified — 123 unit tests, and `tools/combat-report.ts` measures each rule: shove at 1.8 m/s exits the victim at 1.94 m/s with the pusher following at 0.59 m/s (bonus on the shoved car only), 1.0 m/s is a plain bounce, 0.2 m/s separates without stunning; an edge shove eliminates 0.42 s after contact (`FELL OFF TABLE`, wreck snapped to the floor); an off-frame car is eliminated at the 3 s grace and the field freeze runs 0.3 s; assist engages at the 0.55 m gap and caps at +15 % top speed. A 4-lap bot heat on the lethal desk finishes 2/2 with 0 falls and 0 off-screen outs (`tools/heat-report.ts`). Off-frame arrows were already in from M4; assist chip and slipstream streak in the HUD/render |
 | **M6** | Game modes | Gamepad slots + hot-plug, bot slots, setup/pause/results screens, countdown, lap + desk-mode options, race-end rules and time cap | ✅ verified — 154 unit tests; `setup → countdown → racing → results` runs in the app state machine with fixed 4 slots (slot = car id; default P1 WASD + P2 arrows + two bot-filled; press-a-button pad claims open during setup and countdown, closed at GO; a pad dropped mid-heat swaps its slot to a bot, `pad lost → bot`); `tools/modes-report.ts` measures the modes: flat out, LETHAL eats 3 of 4 cars off the hairpins in 8.1 s and ends the heat by walkover, SAFE rescues 420 times with 0 falls and runs to the 120 s cap; a 12-lap heat scores all four `DNF (time)`; the last runner is declared winner the moment the field collapses to one car (25.0 s), while after a finish the remaining runners keep racing for their own positions; a clean 4-bot heat is identical in both modes — 4 finished in 41.9 s, 0 falls, 0 off-screen outs — and a per-mode ten-minute soak (5 heats × 2 modes) ends 0 falls / 0 rescues: the bots hold their line, the rescue rule exists for human mistakes |
-| **M7** | Feel pass | Audio, blob shadows, particles, liveries/markers, full tuning pass, 4-player stress test, perf pass | |
+| **M7** | Feel pass | Audio, blob shadows, particles, liveries/markers, full tuning pass, 4-player stress test, perf pass | ✅ verified — 184 unit tests; **audio + render polish**: §11 cue set live in Chromium, `state.events` record unit-tested. **Tuning pass** (`tools/tuning-report.ts`): the pace dial now scales the heat's *clocks* as well as the car — out-of-view drain/recovery tick at `speedScale ×`, the field freeze spans `pauseOnEvent / speedScale`, and `race.timeCap / speedScale` bounds the heat, so the lap goal stays reachable at every dial (the HUD prints the heat's own cap). 12 pace × lap cells at 4 bots finish 4/4 with 0 falls and 0 off-screen outs: 100 % × 4 laps 41.5 s / 10.09 s best lap, 50 % × 4 laps 67.6 s / 16.42 s, 25 % 128.6 s, 10 % 297.3 s. `bots.aimClearProx` 0.45 / `bots.aimClearSpeed` 0.6 keep the bot's aim off blocking stationery at walking pace only, and the §9 stuck reverse is steered back onto the lane the bot came from and escalates on repeats. Full-pace measurements are bit-identical: `heat-report` 36.87 s / 8 jumps / 1 car hit, `modes-report` 41.87 s / 4 finished / 0 falls / 0 off-screen outs on both desks. **4-player stress pass** (`tools/stress-report.ts`, `tests/stress.test.ts`): four human-simulator drivers (flat out, a 0.5-1.5 s mistake every 5-12 s) under the live rig at 16:9 / 4:3 / 21:9 on both desks — at the shipped 50 % dial 57.0 s, 4/4 finished, 0 falls, 0 off-screen outs, 0 % of frames with nobody on frame, 0 % with the lead car off frame, worst out-of-view clock 0.37 s of the 3 s budget; clamped aspects cost framing not cars (4:3 puts 6 % of one car's race off frame, 21:9 none). The 60 s soak guard holds: no live car overlaps blocking stationery, car-car shoving separates within a step, no non-finite state, ≤ 1 elimination reason per car. **Perf pass** (`tools/perf-report.ts`): one 60 Hz frame at the widest line-up (4 drivers + rig + 2 `stepSim` substeps) costs **0.050 ms of the 16.67 ms budget**; a 4-car 4-lap heat simulates 67.9 s of race in 0.16 s of wall time (~420× real time); `stepSim`'s per-step snapshots are reused scratch, holding heap growth to 0.17 MB across 12 000 4-car frames with `--expose-gc`; in Chromium `__desk.loop()` reports `rafHz` 165 / `renderSkip` 3 / `presentedFps` 55 (the §8.1 cap on a 165 Hz display) with 73 draw calls and 3 604 triangles per presented frame |
 
 ## 16. Verification
 

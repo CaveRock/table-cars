@@ -2,6 +2,88 @@
 
 Changes to `src/config.ts` values, with the reason (GAME_SPEC §16). Newest milestone section first.
 
+## M7 tuning pass: the heat's clock follows the pace dial, and the bot line stops aiming into stationery (`bots.aimClearProx`, `bots.aimClearSpeed`, `src/sim/{visibility,state,racing,driverAssist,bots}.ts`)
+
+**No car, grip or collision value moved.** This pass tunes what the *time structures around* the car do, and the bot's line. The
+full-pace regression set is bit-identical afterwards: `tools/heat-report.ts` still 36.87 s / 8 jumps / 1 car hit, and
+`tools/modes-report.ts` still reads 41.87 s, 4 finished, 0 falls, 0 camera outs, 4 car hits on both desks.
+
+**The pace dial scaled the car; it now scales the heat's clocks too** (§12 × §5.4 × §6.2). The out-of-view drain and recovery tick at
+`speedScale ×` their §14 rates, the field freeze spans `visibility.pauseOnEvent / speedScale` of wall time, and the race cap is
+`race.timeCap / speedScale`. At 100 % every one of these is the §14 number unchanged. The reason is the cap: §6.2's 120 s bounds
+**the §14 car's** race, so a dial that slows the car without scaling the cap silently changes the heat's *length in laps* — the
+grid below measured 25 % × 4 laps and both 10 % rows finishing 3 cars and DNF-ing one purely because the absolute cap arrived
+first. With the cap on the dial, every cell finishes 4/4. The HUD's mode strip prints the heat's cap (`cap 240s` at 50 %), because
+a heat that runs past 120 s must not read as a bug.
+
+**New `bots.aimClearProx` 0.45 and `bots.aimClearSpeed` 0.6** (§9). `followTrackIntent` chases an aim point, and a pursuit line aims
+*through* whatever sits at it. The bot's rival-avoidance line-shift can put a pen rail end-cap or a book-stack corner exactly on that
+point, and the bot then grinds the throttle against it — the pin the §9 stuck recovery exists for. The aim is now moved to the other
+side of the centreline (or to the centreline itself if both sides are blocked) when the blocking `solid`/`rail` is within
+`aimClearProx` of the car **and** the car is below `aimClearSpeed`. The two gates are the whole tuning: the pin is a walking-pace event,
+measured at ~0.2 m/s at the low dials, while a full-pace heat's normal line passes within centimetres of the same rails at 3 m/s, where
+the contact is a rail deflection the car carries through (`props.railSpeedKeep`, §8.5) and rerouting only costs the bot time it then
+spends out of frame. Swept on the four heats the pass cares about (4-bot lethal, live `CameraRig`, 16:9):
+
+| aim rule | seed 42 @ 100 % | seed 1337 @ 100 % | 1337 @ 50 % | 1337 @ 25 % |
+| --- | --- | --- | --- | --- |
+| off | 2/4, **2 camera outs** | 3/4, 1 out | 4/4 | 4/4 |
+| unconditional | 2/4, 2 outs | 4/4 | 3/4, 1 out | 4/4 |
+| prox 0.45, speed 0.6 **(shipped)** | **4/4, 0 outs** | **4/4, 0 outs** | **4/4, 0 outs** | **4/4, 0 outs** |
+
+**The stuck reverse is steered, and escalates** (`src/sim/bots.ts`). It used to reverse straight back along the axis the car was pinned
+on, which drove the bot straight back into the same pocket the moment its pursuit line resumed: the seed-1337 50 % heat oscillated —
+reverse out, re-drive the line, pin again — for the whole heat, and the car went out on the out-of-view clock while pinned at 0.02 m/s,
+violating §9's "bots can only be eliminated by falling off the table" at the *shipped default dial*. The reverse now aims the car's
+nose away from a centreline sample ~0.6 m behind `car.trackIndex`, so reversing walks the car back onto the road it came in on
+(steering authority inverts with the reverse, so the steer command is the negated pursuit of that heading), and `BotProfile.stuckEpisodes`
+extends the reverse by ×2 then ×3 on repeats, because a bot that has unstuck and pinned again is in a pocket its line keeps finding.
+
+Measured after (`tools/tuning-report.ts`, 4-bot lethal heats on the live rig, seed 1337): 100 % × 4 laps 41.5 s / best lap 10.09 s;
+50 % × 4 laps 67.6 s / 16.42 s, 4/4 finished, 0 falls, 0 camera outs (was: one bot pinned from t ≈ 12 s, out at 23.7 s);
+25 % × 4 laps 128.6 s and 10 % × 4 laps 297.3 s, both 4/4 inside their dial-scaled caps. The §5.5 recovery scenario is unchanged at
+100 % — a 2 s hesitation at full pace puts a human 5.45 m behind and out of frame in 4.12 s — which is the intended design tension,
+not a defect: the assist ceiling (+15 % of the heat's top speed, §5.5) measures 1.097 against a 1.15 ceiling, so the assist is doing
+what it claims and the grace is what ends the heat.
+
+**Guards** (`tests/pace.test.ts`, `tests/bots.test.ts`, 177 → 184 tests): the grace budget follows the dial; the field freeze spans
+wall time at the dial; a 25 % 4-lap heat finishes only *because* the cap followed the dial; and the shipped 50 % dial's seed-1337
+4-bot heat finishes 4/4 with 0 falls and 0 camera outs.
+
+## M7 4-player stress pass (`tools/stress-report.ts`, `tests/stress.test.ts`)
+
+Four cars driven by a seeded **human simulator** — a clean pursuit line pushed at 0.94-0.99 of the corner-speed limit, with a
+0.5-1.5 s mistake (throttle off, steering pulled to one side) every 5-12 s — under the live rig with `main.ts`'s interleaving. At the
+shipped 50 % dial on the lethal desk: **57.0 s heat, 4/4 finished, 0 falls, 0 camera outs, 0 % of frames with nobody on screen, 0 %
+of frames with the lead car off frame**, worst out-of-view clock 0.37 s against a 3 s budget, worst pack spread 1.81 m, 23 car hits.
+Clamped frames cost framing, not cars: 4:3 (`1.65 × 1.24 m`) put 6 % of one car's race out of frame and 21:9 (`2.10 × 0.90 m`) 0 %,
+both finishing 4/4 with 0 outs. The hot-rod dial is where people actually get eliminated: 100 % with mistakes runs 41.2 s, 3 finished,
+1 fell on the lethal desk, and on the safe desk 3 finished with **1 camera out** at the assist ceiling already pegged at 1.0 — the §5.4
+grace, not the assist, is the thing that decides those heats.
+
+`tests/stress.test.ts` holds the headless invariants a 60 s four-car soak must never break: no live car ever overlaps blocking
+stationery (`separate(carBox(car), propBox(prop))` reports zero depth after the step that resolved it), car-car shoving separates
+within a step, no car position or speed goes non-finite, and no car leaves the heat with more than one elimination reason.
+
+## M7 perf pass (`tools/perf-report.ts`, `src/sim/state.ts` scratch buffers, `__desk.loop()`)
+
+**The sim is not the budget.** Headless, at the widest line-up, one 60 Hz frame's worth of work (4 bots' intents, the rig, two
+`stepSim` substeps) costs **0.050 ms of the 16.67 ms frame — 0.3 %**, against 0.027 ms for 2 cars; the drivers alone are 0.003 ms and
+the rig 0.002 ms. A whole 4-car 4-lap heat at 50 % simulates in 0.16 s of wall time for 67.9 s of race: ~420× real time. The renderer
+is what spends the frame, and in Chromium with 4 bots the harness reports **`rafHz` 165, `renderSkip` 3, `presentedFps` 55** — the §8.1
+cap's documented behaviour on a 165 Hz display (`ceil(165 / 60 − slack) = 3` ticks) — with **73 draw calls and 3 604 triangles** per
+presented frame, 129 geometries and 27 textures resident.
+
+**One low-risk allocation change**: `stepSim`'s three per-step snapshots (`was`, `before`, `hardContact`) are module-scratch `Map`s
+cleared at the top of each step rather than allocated by it, with their per-car entries rewritten in place. `stepSim` is not reentrant
+— one call per substep, from `main.ts` and from the lab harnesses — so nothing outlives a step. With `--expose-gc` the heap growth
+across 12 000 4-car frames is **0.17 MB**, i.e. effectively flat; the measured race is bit-identical (41.87 s heat, 36.87 s heat-report
+row unchanged).
+
+`__desk.loop()` now reports what one draw costs: `drawCalls`, `triangles`, `geometries`, `textures` from `renderer.info`, plus
+`simStepsLastFrame`, alongside the existing `rafHz` / `presentedFps` / `renderSkip`.
+
+
 ## M7 audio pass: the cue set and its levels (`audio.*`, `src/audio/audio.ts`)
 
 **New `audio` block** (§14). The §11 audio set lands: a WebAudio-only cue list — per-car engine oscillator pair (pitch
@@ -79,8 +161,9 @@ spending a little more of the frame on the road in front of the leader. Guarded 
 
 **New `car.paceMin: 0.1`** (§14). The setup screen gained a slider whose **top end is the §14 car** — 100 % is
 `car.topSpeed` 2.00 m/s unchanged, so no default heat or existing measurement moves — and whose bottom end is a tenth of it,
-0.20 m/s: a walk, which is as slow as the desk can be run and still be a race (a lap takes ~70 s, so a 4-lap heat at 10 % leans
-on the 120 s cap).
+0.20 m/s: a walk, which is as slow as the desk can be run and still be a race (a lap takes ~70 s). At the time this section was written a 4-lap heat
+at 10 % leaned on the absolute 120 s cap and did not finish; the M7 tuning pass above scales the cap with the dial, so the same heat
+now runs 297 s and finishes 4/4.
 The option travels as a heat option (`RaceOptions.speedScale` → `sim.speedScale`, clamped to `[car.paceMin, 1]` so the UI
 cannot invent a faster car), the same route the lap goal and desk mode take.
 

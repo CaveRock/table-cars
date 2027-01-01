@@ -103,7 +103,7 @@ describe('sim event record (§11)', () => {
     for (let t = 0; t < CFG.race.timeCap && !sim.raceOver; t += DT) {
       const leader = leaderOf(sim) ?? sim.cars[0]!;
       const intents = new Map(
-        sim.cars.map((car) => [car.id, botIntent(car, profiles[car.id]!, sim.cars, sim.track, leader)]),
+        sim.cars.map((car) => [car.id, botIntent(car, profiles[car.id]!, sim.cars, sim.track, leader, undefined, sim.props)]),
       );
       stepSim(sim, intents, DT, packFrame(sim));
       for (const event of sim.events) {

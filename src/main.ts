@@ -19,7 +19,7 @@ import { Hud, ordinal, type RaceResultRow, type StandingRow } from './ui/hud';
 import { claimPads, defaultSetupState, SetupScreen, type SetupState } from './ui/setup';
 
 const GAME_TITLE = 'Desk Machines';
-const MILESTONE = 'M7 — audio · liveries · combat · camera · game modes';
+const MILESTONE = 'M7 — audio · liveries · tuning · stress · perf';
 
 /** §3.1: four slots, always. The setup screen decides what drives each one. */
 const CAR_COUNT = 4;
@@ -299,8 +299,20 @@ declare global {
       park(x: number, z: number, headingDeg: number): void;
       /** where the frame is sitting right now, and where the cars' average centrepoint is */
       camera(): { targetX: number; targetZ: number; packX: number; packZ: number; w: number; h: number };
-      /** the loop's measured rates: RAF tick rate, presented frame rate, and the render skip the cap chose (§8.1) */
-      loop(): { rafHz: number; presentedFps: number; renderSkip: number };
+      /**
+       * the loop's measured rates and the weight of one draw (§8.1, §16): RAF tick rate, presented frame rate, the render skip the
+       * cap chose, and what the renderer reported for the last presented frame (draw calls, triangles, live GPU buffers)
+       */
+      loop(): {
+        rafHz: number;
+        presentedFps: number;
+        renderSkip: number;
+        drawCalls: number;
+        triangles: number;
+        geometries: number;
+        textures: number;
+        simStepsLastFrame: number;
+      };
       /** the audio layer's state: is the context open, and is the master muted? (§11) */
       audio(): { opened: boolean; muted: boolean };
     };
@@ -360,12 +372,22 @@ if (import.meta.env.DEV) {
         h: stage.frame.h,
       };
     },
-    /** Loop read-out: is the cap skipping draws, and at what measured RAF rate (§8.1)? */
+    /**
+     * Loop read-out: is the cap skipping draws, and at what measured RAF rate (§8.1)? Plus the weight of what one draw
+     * actually costs the GPU (§16 perf pass): `renderer.info` is read straight off the renderer, so the number is what the
+     * browser really submitted on the last presented frame, not a count of what the scene contains.
+     */
     loop() {
+      const info = stage.renderer.info;
       return {
         rafHz: +rafHz.toFixed(1),
         presentedFps: +presentedFps.toFixed(1),
         renderSkip: renderSkip(),
+        drawCalls: info.render.calls,
+        triangles: info.render.triangles,
+        geometries: info.memory.geometries,
+        textures: info.memory.textures,
+        simStepsLastFrame: lastSteps,
       };
     },
     /** Audio read-out: did a gesture open the context, and is the master muted (§11)? */
@@ -466,7 +488,7 @@ function frame(now: number): void {
       for (const [id, profile] of botDrivers) {
         const car = sim.cars[id];
         if (car && car.state === 'live') {
-          intents.set(id, botIntent(car, profile, sim.cars, sim.track, cameraLeader, heatTopSpeed(sim)));
+          intents.set(id, botIntent(car, profile, sim.cars, sim.track, cameraLeader, heatTopSpeed(sim), sim.props));
         }
       }
       stepSim(sim, intents, CFG.physics.dt, cameraFrame);

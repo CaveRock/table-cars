@@ -157,10 +157,13 @@ export class Hud {
       : '';
     const pace =
       options.speedScale >= 1 ? '' : ` · pace ${Math.round(options.speedScale * 100)} % (${(CFG.car.topSpeed * options.speedScale).toFixed(2)} m/s)`;
+    // the cap strip reads the *heat's* cap: the §14 cap is a race structure, so a slower dial runs it at
+    // proportionally more wall-clock (§6.2 × §12) — at 50 % that reads `cap 240s`
+    const cap = Math.round(CFG.race.timeCap / options.speedScale);
     this.mode.innerHTML =
       `${MODE_LABEL[options.edgeMode]}\n` +
       `frame ${frame.w.toFixed(2)} m × ${frame.h.toFixed(2)} m\n` +
-      `${options.laps} laps · ${CFG.race.checkpoints} gates · cap ${CFG.race.timeCap}s${pace}${aspectWarning}`;
+      `${options.laps} laps · ${CFG.race.checkpoints} gates · cap ${cap}s${pace}${aspectWarning}`;
   }
 
   setTelemetry(visible: boolean): void {

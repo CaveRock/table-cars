@@ -1,4 +1,5 @@
 import { CFG } from '../config';
+import { insideProp, type PropDef } from './props';
 import { trackCurvatureAt, type Track } from './track';
 import type { CarState, Intent } from './types';
 
@@ -68,7 +69,16 @@ export function cornerSpeedAhead(
 export function followTrackIntent(
   car: CarState,
   track: Track,
-  options: { lookahead?: number; speedScale?: number; lineOffset?: number; topSpeed?: number } = {},
+  options: {
+    lookahead?: number;
+    speedScale?: number;
+    lineOffset?: number;
+    topSpeed?: number;
+    props?: PropDef[];
+    aimClearProx?: number;
+    aimClearSpeed?: number;
+    aimClearScaled?: boolean;
+  } = {},
 ): Intent {
   const speedScale = options.speedScale ?? 1;
   const lineOffset = options.lineOffset ?? 0;
@@ -92,6 +102,44 @@ export function followTrackIntent(
     x: Math.max(-CFG.desk.halfX + margin, Math.min(CFG.desk.halfX - margin, sample.x + Math.cos(sample.heading) * lineOffset)),
     z: Math.max(-CFG.desk.halfZ + margin, Math.min(CFG.desk.halfZ - margin, sample.z + Math.sin(sample.heading) * lineOffset)),
   };
+
+  // A blocked aim (M7 tuning pass): the avoidance line-shift can aim the driver at a pen rail or a book-stack corner
+  // sitting exactly where the next aim point falls — a pursuit line aims *through* whatever is at its aim point, and at the
+  // slow pace dials that ends with the car pinned against the obstacle. When the offset aim lands on a blocking prop, cross
+  // to the other side of the centreline; if that is blocked too, drive the centreline itself. `aimClearProx` and
+  // `aimClearSpeed` (§9) keep this to the walking-pace case it exists for: at speed the same contact is a rail deflection the
+  // car carries through, and rerouting only costs the line time.
+  if (options.props) {
+    const prox = options.aimClearProx ?? 0;
+    const gate = options.aimClearSpeed ?? 0;
+    const scaled = options.aimClearScaled ?? false;
+    const speedLimit = gate === 0 ? Infinity : scaled ? (gate * (options.topSpeed ?? CFG.car.topSpeed)) : gate;
+    // the blocking prop the aim lands on, if any, and how far the car is from it
+    const blocked = (x: number, z: number): PropDef | undefined => {
+      for (const p of options.props!) {
+        if (p.kind !== 'solid' && p.kind !== 'rail') continue;
+        if (!insideProp(p, x, z, CFG.desk.carHalfWidth + 0.02)) continue;
+        const gap = Math.hypot(p.pos[0] - car.pos.x, p.pos[1] - car.pos.z) - Math.hypot(p.size[0], p.size[1]) / 2;
+        if (prox > 0 && gap > prox) continue;
+        return p;
+      }
+      return undefined;
+    };
+    if (car.speed < speedLimit) {
+      const hit = blocked(aim.x, aim.z);
+      if (hit) {
+        const ox = sample.x - Math.cos(sample.heading) * lineOffset;
+        const oz = sample.z - Math.sin(sample.heading) * lineOffset;
+        if (blocked(ox, oz)) {
+          aim.x = sample.x;
+          aim.z = sample.z;
+        } else {
+          aim.x = Math.max(-CFG.desk.halfX + margin, Math.min(CFG.desk.halfX - margin, ox));
+          aim.z = Math.max(-CFG.desk.halfZ + margin, Math.min(CFG.desk.halfZ - margin, oz));
+        }
+      }
+    }
+  }
 
   const desired = Math.atan2(aim.x - car.pos.x, -(aim.z - car.pos.z));
   const error = wrapAngle(desired - car.heading);

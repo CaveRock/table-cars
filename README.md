@@ -1,7 +1,8 @@
 # Desk Machines
 
 Local-multiplayer miniature racing on a school desk (see `GAME_SPEC.md`). **M6** delivered the game modes; the **M7** feel pass
-has begun with the audio system (§11) — every engine note, bonk, thud and fanfare is live. A setup screen
+has landed its audio system (§11) — every engine note, bonk, thud and fanfare is live — its tuning pass, its 4-player stress test and its
+perf pass (§15/§16). A setup screen
 assigns the four slots (WASD, arrows, gamepads hot-plugged by pressing a button, bots fill whatever nobody claims), the grid
 counts `3…2…1…GO` before the heat starts, and the pause menu and results table bracket every race. Lap goal and desk mode are
 per-heat options, a **pace slider** runs the heat at anything down to a tenth of the 2.00 m/s car, and **SAFE DESK** rescues edge
@@ -26,6 +27,9 @@ npm run lab -- tools/combat-report.ts   # the M5 rules measured: shoves, edge fa
 npm run lab -- tools/modes-report.ts    # the M6 modes measured: lethal vs safe desk, the time cap, the walkover, a soak
 npm run lab -- tools/kerb-report.ts     # where the chevron kerbs sit: lanes, props, desk edge
 npm run lab -- tools/camera-report.ts   # where the frame sits during a heat: desk coverage, void, target range, lead on frame
+npm run lab -- tools/tuning-report.ts   # the M7 tuning grid: pace dial × lap goal on the live camera, the §5.5 recovery scenario, the assist ceiling
+npm run lab -- tools/stress-report.ts   # the M7 4-player stress pass: human-simulator heats at 16:9 / 4:3 / 21:9, on both desks
+npm run lab -- tools/perf-report.ts     # the M7 perf pass: per-frame sim cost, driver and rig cost, allocation per step
 ```
 
 `npm run lab -- tools/<name>.ts` runs a TypeScript tool against the real sim (Node type-stripping plus a tiny
@@ -83,7 +87,7 @@ src/audio/audio.ts          the M7 audio pass (§11): WebAudio engines per car, 
 src/ui/setup.ts             setup screen: slot cards, pad claiming, lap goal, pace slider, desk mode chips, sound/volume, RACE (§12)
 src/ui/countdown.ts         the grid countdown 3…2…1…GO as wall-clock state (§2)
 src/ui/hud.ts               DOM standings, telemetry, MISSED GATE / WRONG WAY, countdown numerals, pause menu, results panel
-tests/                      car + track + props + visibility + racing + kerbs + collision + fall + assist + camera + countdown + safeDesk + bots + gamepad + slots + simEvents unit tests
+tests/                      car + track + props + visibility + racing + kerbs + collision + fall + assist + camera + countdown + safeDesk + bots + gamepad + slots + simEvents + pace + stress unit tests
 tools/track-report.ts       circuit geometry report used while tuning the loop
 tools/circuit-lab.ts        measures a candidate circuit before it is committed to `track.ts`
 tools/layout-check.ts       does the stationery fit the road: off-desk props, props in the lane, props in a gate line
@@ -108,8 +112,9 @@ to pass through.
   box (§7.4–§7.5). Rollers, seesaws, squash-soft props and knock-down pencils (§8.7) are not implemented yet; `soft`
   props already absorb rather than bounce.
 - **The two shortcuts are lines, not separate roads** — see the shortcut note under *Circuit* below.
-- **No title screen yet.** The M7 audio pass (§11, §12) and the §10 render polish (sparks, ghost trail, arrow timer ring,
-  livery decals) have landed. Still to come in M7: the full tuning pass, the 4-player stress test and the perf pass (§15).
+- **No title screen yet.** The M7 audio pass (§11, §12), the §10 render polish (sparks, ghost trail, arrow timer ring, livery
+  decals), the tuning pass, the 4-player stress test and the perf pass (§15/§16) have all landed. The title screen is the one
+  remaining M7 placeholder.
 
 *Removed in M6:* the hardcoded race structure (the setup screen picks the line-up, 1 / 4 / 8 laps and the desk mode;
 the countdown, pause menu and results table bracket every heat), the "bots are pace-followers, not racers" placeholder
@@ -358,6 +363,29 @@ second road; that is a map change, so it is an open question (§19.2) rather tha
 - Chromium: `__desk.audio()` reads the context closed until the first gesture, open after it (autoplay policy — the engine
   wakes on the first click or keypress); the setup screen's sound chip toggles the master mute live and disables the volume
   slider while muted; no console errors in manual or auto-demo runs.
+
+### M7 (in progress) — tuning, 4-player stress and perf passes (measured with `tools/{tuning,stress,perf}-report.ts`)
+
+- **The pace dial now scales the heat's clocks, not only the car** (§12 × §5.4 × §6.2): the out-of-view drain and recovery tick at
+  `speedScale ×` their rates, the field freeze spans `pauseOnEvent / speedScale`, and the cap is `race.timeCap / speedScale` — the cap
+  bounds *the §14 car's* race, so the lap goal stays reachable at every dial. The HUD prints the heat's own cap (`cap 240s` at 50 %).
+  100 % is bit-identical everywhere: `heat-report` 36.87 s, `modes-report` 41.87 s / 4 finished / 0 outs.
+- **The bot line stops aiming into stationery** (`bots.aimClearProx` 0.45, `bots.aimClearSpeed` 0.6): `followTrackIntent` moves a
+  blocked aim point across the centreline, but only for the walking-pace case — a full-pace rail contact is a deflection the car carries.
+  The **stuck reverse is steered** back onto the lane the bot came from and runs longer on repeats. The tuning grid (`tools/tuning-report.ts`)
+  runs 12 pace × lap cells at 4 bots: every cell now finishes 4/4 with 0 falls and 0 camera outs, 100 % × 4 laps in 41.5 s with a 10.09 s
+  best lap, 50 % × 4 laps in 67.6 s / 16.42 s (the §9 15 s target), 25 % × 4 laps in 128.6 s and 10 % × 4 laps in 297.3 s inside their scaled caps.
+- **Four players, headlessly** (`tools/stress-report.ts`, `tests/stress.test.ts`): four cars driven by a seeded human simulator — flat out
+  with a 0.5-1.5 s mistake every 5-12 s — under the live rig. At the shipped 50 % dial: 57.0 s heat, 4/4 finished, **0 falls, 0 camera outs,
+  0 % of frames with nobody on frame, 0 % with the lead car off frame**, worst out-of-view clock 0.37 s against the 3 s budget. Clamped aspects
+  cost framing rather than cars (4:3 puts 6 % of one car's race off frame, 21:9 none, both 4/4 finished). The soak guards the invariants:
+  no car inside blocking stationery, shoving separates within a step, no non-finite state, one elimination reason per car.
+- **The sim is nowhere near the frame budget** (`tools/perf-report.ts`): one 60 Hz frame at the widest line-up — four drivers, the rig, two
+  `stepSim` substeps — costs **0.050 ms of 16.67 ms**, and a whole 4-lap heat simulates in 0.16 s of wall time (420× real time). `stepSim`'s
+  three per-step snapshots are now reused scratch rather than allocated, which flattens the heap to **0.17 MB across 12 000 4-car frames**
+  (`--expose-gc`) with every measured race bit-identical. In Chromium `__desk.loop()` reports `rafHz` 165, `renderSkip` 3, `presentedFps` 55
+  (the §8.1 cap on a 165 Hz display) with **73 draw calls, 3 604 triangles, 129 geometries, 27 textures** per presented frame.
+- 184 unit tests pass.
 
 ### M6 — game modes (measured headlessly with `tools/modes-report.ts`, flow verified in Chromium)
 

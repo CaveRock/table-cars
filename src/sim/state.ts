@@ -107,6 +107,15 @@ export function heatTopSpeed(state: SimState): number {
   return CFG.car.topSpeed * state.speedScale;
 }
 
+/**
+ * The §5.4 field-freeze expressed in wall seconds for a heat run at the pace dial. The out-of-view clock ticks at
+ * the dial's rate (`sim/visibility.ts`), so freezing the clocks for `pauseOnEvent` *drain-seconds* means freezing
+ * them for `pauseOnEvent / pace` wall seconds: the same relative pause at every dial, unchanged at 100 %.
+ */
+export function oovFreezeSpan(state: SimState): number {
+  return CFG.visibility.pauseOnEvent / state.speedScale;
+}
+
 export function createSim(
   carCount = 2,
   seed = 1,
@@ -130,7 +139,7 @@ export function createSim(
     challengerSince: 0,
     leaderChangedAt: 0,
     leaderChanges: 0,
-    oovFreezeUntil: CFG.visibility.pauseOnEvent,
+    oovFreezeUntil: CFG.visibility.pauseOnEvent / clampSpeedScale(options.speedScale),
     contacts: 0,
     fellOff: 0,
     propHits: 0,
@@ -163,7 +172,7 @@ function eliminateCar(state: SimState, car: CarState, reason: 'fell' | 'offscree
     car.vy = 0;
     state.fellOff++;
   }
-  state.oovFreezeUntil = state.time + CFG.visibility.pauseOnEvent;
+  state.oovFreezeUntil = state.time + oovFreezeSpan(state);
 }
 
 /**
@@ -174,14 +183,45 @@ function eliminateCar(state: SimState, car: CarState, reason: 'fell' | 'offscree
  * Combat resolves before the desk so a car shoved *toward* an edge meets the lethal edge with the shove on it
  * (§8.5 × §8.6 — pushing a rival off the table is a legitimate tactic), and the support test gets the last word.
  */
+/**
+ * Scratch for `stepSim` (M7 perf pass): the three per-step snapshots the phase order threads through the step, reused between
+ * steps instead of allocated by each one. `stepSim` is not reentrant — it is called once per substep, from the loop in
+ * `main.ts` and from the lab harnesses — so the buffers are cleared at the top of every step and never outlive it.
+ */
+const scratchOutcome = new Map<number, { state: CarState['state']; laps: number }>();
+const scratchBefore = new Map<number, { x: number; z: number }>();
+const scratchHardContact = new Map<number, boolean>();
+
+/** Rewrite the snapshot entry for a car rather than allocating a new one. */
+function snapshot(map: Map<number, { state: CarState['state']; laps: number }>, id: number, state: CarState['state'], laps: number): void {
+  const entry = map.get(id);
+  if (entry) {
+    entry.state = state;
+    entry.laps = laps;
+  } else {
+    map.set(id, { state, laps });
+  }
+}
+
+function rememberAt(map: Map<number, { x: number; z: number }>, id: number, x: number, z: number): void {
+  const entry = map.get(id);
+  if (entry) {
+    entry.x = x;
+    entry.z = z;
+  } else {
+    map.set(id, { x, z });
+  }
+}
+
 export function stepSim(state: SimState, intents: Map<number, Intent>, dt: number, cameraFrame: CameraFrame): void {
   if (state.raceOver) return;
   state.time += dt;
   state.events.length = 0;
 
   // the step's outcome diff (laps, finishes, eliminations) compares against this snapshot at the end (§11)
-  const was = new Map<number, { state: CarState['state']; laps: number }>();
-  for (const car of state.cars) was.set(car.id, { state: car.state, laps: car.laps });
+  const was = scratchOutcome;
+  was.clear();
+  for (const car of state.cars) snapshot(was, car.id, car.state, car.laps);
 
   // 0. assist strengths for this step (§5.5), from last step's gaps and out-of-view clocks
   updateAssist(state, dt);
@@ -193,16 +233,18 @@ export function stepSim(state: SimState, intents: Map<number, Intent>, dt: numbe
   }
 
   // where each car stood before driving, for the gate-crossing segment (§7.1)
-  const before = new Map<number, { x: number; z: number }>();
+  const before = scratchBefore;
+  before.clear();
   // cars that took a real impact this step — a teetering car's "one more contact" (§8.6)
-  const hardContact = new Map<number, boolean>();
+  const hardContact = scratchHardContact;
+  hardContact.clear();
 
   // 2. drive on whatever the car is standing on (§8.3): paper and ruler grip more, ink grips far less,
   //    teetering halves grip (§8.6), a rescue costs grip for a moment (§7.6), and a trailing human's assist
   //    lifts speed, throttle and grip (§5.5)
   for (const car of state.cars) {
     if (car.state !== 'live' || car.falling) continue;
-    before.set(car.id, { x: car.pos.x, z: car.pos.z });
+    rememberAt(before, car.id, car.pos.x, car.pos.z);
     const intent = intents.get(car.id);
     const rescueGrip = state.time < car.rescuedUntil ? CFG.rescue.gripMul : 1;
     const gripMul =
@@ -284,12 +326,12 @@ export function stepSim(state: SimState, intents: Map<number, Intent>, dt: numbe
   // the leader becoming airborne freezes every clock: the camera target is about to wobble (§5.4b)
   const leader = leaderOf(state);
   if (leader && !leader.grounded) {
-    state.oovFreezeUntil = Math.max(state.oovFreezeUntil, state.time + CFG.visibility.pauseOnEvent);
+    state.oovFreezeUntil = Math.max(state.oovFreezeUntil, state.time + oovFreezeSpan(state));
   }
 
   // out-of-view clocks, and elimination the moment one runs out (§5.4)
-  if (updateOutOfView(state.cars, cameraFrame, dt, state.time, state.oovFreezeUntil) > 0) {
-    state.oovFreezeUntil = state.time + CFG.visibility.pauseOnEvent; // the field got a car shorter: freeze the rest (§5.4c)
+  if (updateOutOfView(state.cars, cameraFrame, dt, state.time, state.oovFreezeUntil, state.speedScale) > 0) {
+    state.oovFreezeUntil = state.time + oovFreezeSpan(state); // the field got a car shorter: freeze the rest (§5.4c)
   }
 
   updateRaceState(state);

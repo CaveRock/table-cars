@@ -132,7 +132,7 @@ describe('SAFE DESK — the rescue rule (§7.6, §8.6)', () => {
     while (t < 60 && !sim.raceOver) {
       const leader = leaderOf(sim) ?? sim.cars[0]!;
       const intents = new Map(
-        sim.cars.map((car) => [car.id, botIntent(car, profiles[car.id]!, sim.cars, sim.track, leader)]),
+        sim.cars.map((car) => [car.id, botIntent(car, profiles[car.id]!, sim.cars, sim.track, leader, undefined, sim.props)]),
       );
       stepSim(sim, intents, DT, packFrame(sim));
       t += DT;

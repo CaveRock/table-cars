@@ -17,7 +17,7 @@ import { botIntent, createBotProfiles } from '../src/sim/bots.ts';
 import { leaderOf } from '../src/sim/elimination.ts';
 import type { DeskEdgeMode } from '../src/sim/desk.ts';
 import { mulberry32 } from '../src/sim/rng.ts';
-import { createSim, stepSim, type SimState } from '../src/sim/state.ts';
+import { createSim, heatTopSpeed, stepSim, type SimState } from '../src/sim/state.ts';
 
 const DT = CFG.physics.dt;
 
@@ -78,7 +78,7 @@ function runBotHeat(seed: number, edgeMode: DeskEdgeMode, laps: number, eliminat
   while (!sim.raceOver) {
     const leader = leaderOf(sim) ?? sim.cars[0]!;
     const intents = new Map(
-      sim.cars.map((car) => [car.id, botIntent(car, profiles[car.id]!, sim.cars, sim.track, leader)]),
+      sim.cars.map((car) => [car.id, botIntent(car, profiles[car.id]!, sim.cars, sim.track, leader, heatTopSpeed(sim), sim.props)]),
     );
     stepSim(sim, intents, DT, packFrame(sim));
 
@@ -109,7 +109,7 @@ function runFlatOutHeat(seed: number, edgeMode: DeskEdgeMode, laps: number): Hea
     const leader = leaderOf(sim) ?? sim.cars[0]!;
     const intents = new Map(
       sim.cars.map((car) => {
-        const line = botIntent(car, profiles[car.id]!, sim.cars, sim.track, leader);
+        const line = botIntent(car, profiles[car.id]!, sim.cars, sim.track, leader, heatTopSpeed(sim), sim.props);
         return [car.id, { throttle: 1, brake: 0, steer: line.steer }];
       }),
     );

@@ -5,7 +5,7 @@ import { botIntent, createBotProfiles } from '../src/sim/bots';
 import { createSim, clampSpeedScale, heatTopSpeed, stepSim } from '../src/sim/state';
 import { mulberry32 } from '../src/sim/rng';
 import { paceFromPercent, paceLabel, defaultSetupState } from '../src/ui/setup';
-import { baselineFrame } from '../src/sim/visibility';
+import { baselineFrame, updateOutOfView } from '../src/sim/visibility';
 import { idleIntent } from '../src/sim/types';
 
 const DT = CFG.physics.dt;
@@ -85,7 +85,7 @@ describe('the heat pace dial (§12)', () => {
     for (let t = 0; t < 20; t += DT) {
       const car = sim.cars[0]!;
       const intents = new Map(
-        sim.cars.map((c) => [c.id, botIntent(c, profiles[c.id]!, sim.cars, sim.track, undefined, heatTopSpeed(sim))]),
+        sim.cars.map((c) => [c.id, botIntent(c, profiles[c.id]!, sim.cars, sim.track, undefined, heatTopSpeed(sim), sim.props)]),
       );
       stepSim(sim, intents, DT, baselineFrame(car.pos.x, car.pos.z));
       for (const c of sim.cars) top = Math.max(top, c.speed);
@@ -112,7 +112,7 @@ describe('the heat pace dial (§12)', () => {
     for (let t = 0; t < 90; t += DT) {
       const car = sim.cars[0]!;
       const intents = new Map(
-        sim.cars.map((c) => [c.id, botIntent(c, profiles[c.id]!, sim.cars, sim.track, undefined, heatTopSpeed(sim))]),
+        sim.cars.map((c) => [c.id, botIntent(c, profiles[c.id]!, sim.cars, sim.track, undefined, heatTopSpeed(sim), sim.props)]),
       );
       stepSim(sim, intents, DT, baselineFrame(car.pos.x, car.pos.z));
       for (const c of sim.cars) top = Math.max(top, c.speed);
@@ -134,6 +134,60 @@ describe('the heat pace dial (§12)', () => {
     const car = rollingAt(CFG.car.topSpeed); // thrown in faster than the heat allows: the cap takes it off
     stepCar(car, idleIntent(), DT, 0, undefined, 0, HALF_PACE);
     expect(car.speed).toBeLessThanOrEqual(CFG.car.topSpeed * 0.5 + 1e-6);
+  });
+
+  it('the out-of-view grace budget follows the dial: the same metres, the same relative seconds (§5.4 × §12)', () => {
+    // the elimination zone is a fixed *distance* behind the pack (§5.3); the clock that bounds it must tick at the
+    // heat's own speed, or the slow halves of the slider would punish a trailer strictly more than the §14 car does.
+    // Off frame for 3 s of wall time: the §14 clock has drained the whole 3 s budget; a 50 % heat has spent 1.5.
+    const car = createCarAtRest();
+    for (let t = 0; t < 3; t += DT) updateOutOfView([car], baselineFrame(50, 50), DT, t, 0, 0.5);
+    expect(car.state).toBe('live');
+    expect(car.oov).toBeCloseTo(1.5, 2); // drain 1.0/s × pace 0.5 (the loop lands a half-step wide of exactly 3.000 s)
+    for (let t = 3; t < 6.1; t += DT) updateOutOfView([car], baselineFrame(50, 50), DT, t, 0, 0.5);
+    expect(car.outReason).toBe('offscreen'); // the full 3 s of *drain* is gone at 6 s of wall time
+    // recovery is pace-scaled too: an in-frame car gives back its clock at 2 × pace per second
+    const back = createCarAtRest();
+    back.oov = 1.0;
+    for (let t = 0; t < 1; t += DT) updateOutOfView([back], baselineFrame(back.pos.x, back.pos.z), DT, t, 0, 0.5);
+    expect(back.oov).toBeCloseTo(0, 6);
+    // …and at 100 % the dial is the unchanged §5.4 rule: three seconds off frame is three seconds of drain
+    const full = createCarAtRest();
+    for (let t = 0; t < 3; t += DT) updateOutOfView([full], baselineFrame(50, 50), DT, t, 0, 1);
+    expect(full.outReason).toBe('offscreen');
+  });
+
+  it("the field freeze freezes the heat's clock, not the wall clock (§5.4 × §12)", () => {
+    const sim = createSim(1, 1, [], { speedScale: 0.5 });
+    // the opening grid freeze is the §5.4 pause expressed at the dial: 0.6 s of wall time at 50 % pace
+    expect(sim.oovFreezeUntil).toBeCloseTo(CFG.visibility.pauseOnEvent / 0.5, 6);
+    const car = sim.cars[0]!;
+    for (let t = 0; t < 0.5; t += DT) stepSim(sim, new Map(), DT, baselineFrame(50, 50));
+    expect(car.oov).toBeCloseTo(0, 9); // still frozen: the freeze spans 0.6 s
+    for (let t = 0.5; t < 0.8; t += DT) stepSim(sim, new Map(), DT, baselineFrame(50, 50));
+    expect(car.oov).toBeGreaterThan(0.1); // unfrozen at 0.6 s, draining at half rate
+  });
+
+  it("the cap bounds the §14 car's race, so the lap goal stays reachable at every dial (§6.2 × §12)", () => {
+    // a 25 % heat runs 4-lap heats of ~135 s of wall time — over the absolute 120 s, inside the dial-scaled cap.
+    const sim = createSim(4, 1337, undefined, { laps: 4, speedScale: 0.25 });
+    const profiles = createBotProfiles(4, mulberry32(1337));
+    let steps = 0;
+    const stepBudget = Math.ceil((CFG.race.timeCap / 0.25 + 30) / DT); // the dial-scaled cap, plus margin
+    while (!sim.raceOver && steps < stepBudget) {
+      const t = sim.time;
+      const cameraLeader = sim.cars[0];
+      const intents = new Map(
+        sim.cars.map((c) => [c.id, botIntent(c, profiles[c.id]!, sim.cars, sim.track, cameraLeader, heatTopSpeed(sim), sim.props)]),
+      );
+      stepSim(sim, intents, DT, baselineFrame(cameraLeader!.pos.x, cameraLeader!.pos.z));
+      steps++;
+      if (t > 600) break; // a harness guard, not a rule
+    }
+    expect(sim.raceOver).toBe(true);
+    expect(sim.cars.filter((car) => car.outReason === 'dnf').length).toBe(0);
+    expect(sim.cars.filter((car) => car.state === 'finished').length).toBe(4);
+    expect(sim.time).toBeGreaterThan(CFG.race.timeCap); // this heat only finishes *because* the cap followed the dial
   });
 });
 

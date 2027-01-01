@@ -1,6 +1,7 @@
 import { CFG } from '../config';
 import { forwardOf, rightOf } from './car';
-import { frameKeepScale, followTrackIntent, tightestCurvatureAhead } from './driverAssist';
+import { frameKeepScale, followTrackIntent, tightestCurvatureAhead, wrapAngle } from './driverAssist';
+import type { PropDef } from './props';
 import type { Rng } from './rng';
 import type { Track } from './track';
 import type { CarState, Intent } from './types';
@@ -22,9 +23,12 @@ export interface BotProfile {
   lineOffset: number;
   /** the seeded aggression dice (`bot.aggression`): this bot presses rivals' flanks in corners */
   presses: boolean;
-  /** driver memory for the stuck recovery (§9): steps pinned at a standstill, and the reverse manoeuvre countdown */
+  /** driver memory for the stuck recovery (§9): steps pinned at a standstill, the reverse manoeuvre countdown, and how
+   * many times this bot has had to unstick this heat (each repeat runs the reverse longer — a bot that unstuck and
+   * then pinned again is in a pocket its straight pursuit keeps driving it back into) */
   stuckSteps: number;
   reverseSteps: number;
+  stuckEpisodes: number;
 }
 
 export function createBotProfiles(count: number, rng: Rng): BotProfile[] {
@@ -37,6 +41,7 @@ export function createBotProfiles(count: number, rng: Rng): BotProfile[] {
       presses: rng() < B.aggression,
       stuckSteps: 0,
       reverseSteps: 0,
+      stuckEpisodes: 0,
     });
   }
   return profiles;
@@ -93,8 +98,13 @@ function closingBehind(car: CarState, rivals: CarState[], range: number): boolea
  * - **shove guard**: a rival closing fast from behind eases the throttle before a corner exit;
  * - **anti-edge rule**: a bot never accelerates into an open desk edge — it brakes and turns inward instead.
  *   This is what makes *falling off the table* the only way a bot leaves a heat (§9);
- * - **stuck recovery**: pinned against stationery at a standstill for `bot.stuckTime`, the bot reverses out for
- *   `bot.reverseTime`. A bot parked against a prop is the one thing that lets the camera leave it behind (§5.4).
+ * - **prop-aware line**: `followTrackIntent` is handed the desk's props, so the aim point it chases is moved off any
+ *   `solid` or `rail` it would otherwise drive straight into (see the blocked-aim rule there). Passing `props` is what
+ *   enables this; a harness that drives bots without the desk's prop list gets the pre-M7 driver.
+ * - **stuck recovery**: pinned against stationery at a standstill for `bot.stuckTime`, the bot reverses *back onto the
+ *   lane it came from* for `bot.reverseTime` — longer on each repeat — and then drives normally again; faster,
+ *   `bots.offFrameStuckTime`, once the car is already off frame, because the frame-keeping easing cannot do anything
+ *   to a car that is not moving.
  */
 export function botIntent(
   car: CarState,
@@ -103,6 +113,7 @@ export function botIntent(
   track: Track,
   cameraLeader: CarState | undefined,
   topSpeed: number = CFG.car.topSpeed,
+  props?: PropDef[] | undefined,
 ): Intent {
   const B = CFG.bots;
   const rivals = cars.filter((c) => c.id !== car.id && c.state === 'live');
@@ -111,7 +122,7 @@ export function botIntent(
 
   // stuck recovery (§9): a bot grinding a throttle against an obstacle never gets out on its own, and a parked
   // car is the one thing that makes the camera leave it behind. Pinned under 0.15 m/s for `bots.stuckTime`,
-  // the bot reverses straight out for `bots.reverseTime` and then drives normally again — faster, `bots.offFrameStuckTime`,
+  // the bot reverses out for `bots.reverseTime` and then drives normally again — faster, `bots.offFrameStuckTime`,
   // once the car is already off frame, because the frame-keeping easing cannot do anything to a car that is not moving.
   //
   // The 0.15 m/s is a fraction of the §14 car, so it moves with the heat's pace dial (§12): at 10 % pace a bot's *normal*
@@ -124,11 +135,25 @@ export function botIntent(
       : Math.max(0, profile.stuckSteps - 6);
   if (profile.stuckSteps > Math.round(unstickAfter / CFG.physics.dt)) {
     profile.stuckSteps = 0;
-    profile.reverseSteps = Math.round(B.reverseTime / CFG.physics.dt);
+    profile.stuckEpisodes++;
+    // escalation: a bot that has to unstick again has just re-entered the same pocket, so the reverse runs longer
+    // each time (capped at ×3). Paired with the steered reverse below this converges out of any pocket; on its own
+    // the bot oscillated — reverse out, re-drive the same pursuit line, pin on the same obstacle, forever.
+    profile.reverseSteps = Math.round((B.reverseTime * Math.min(3, profile.stuckEpisodes)) / CFG.physics.dt);
   }
   if (profile.reverseSteps > 0) {
     profile.reverseSteps--;
-    return { throttle: 0, brake: 1, steer: 0 };
+    // the reverse is **steered**, not straight back: aim the car's rear at the lane centreline behind it, so the
+    // manoeuvre walks the car back out along the road it came in on instead of reversing straight along the axis
+    // it is pinned on and re-parking against the same obstacle the moment the line resumes.
+    const n = track.samples.length;
+    const back = track.samples[(car.trackIndex - Math.round(0.6 / track.spacing) + n) % n]!;
+    // the heading whose nose points *away* from that spot — reversing then tracks the car back toward it
+    const away = Math.atan2(car.pos.x - back.x, -(car.pos.z - back.z));
+    const err = wrapAngle(away - car.heading);
+    // reversing inverts steering authority (`dir = −1` in stepCar), so the steer that rotates the nose toward
+    // `away` is the negated pursuit of it
+    return { throttle: 0, brake: 1, steer: Math.max(-1, Math.min(1, -err * 2)) };
   }
 
   let line = profile.lineOffset;
@@ -161,7 +186,15 @@ export function botIntent(
 
   if (closingBehind(car, rivals, B.shoveWatch)) speedScale *= 0.85;
 
-  const intent = followTrackIntent(car, track, { speedScale, lineOffset: line, topSpeed });
+  const intent = followTrackIntent(car, track, {
+    speedScale,
+    lineOffset: line,
+    topSpeed,
+    props,
+    aimClearProx: B.aimClearProx,
+    aimClearSpeed: B.aimClearSpeed,
+    aimClearScaled: B.aimClearScaled,
+  });
 
   // the anti-edge rule (§9): driving toward an edge this closely means braking, not throttle
   let outwardX = 0;

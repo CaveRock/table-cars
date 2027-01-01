@@ -3,7 +3,7 @@ import { CFG } from '../src/config';
 import { botIntent, createBotProfiles } from '../src/sim/bots';
 import { leaderOf } from '../src/sim/elimination';
 import { mulberry32 } from '../src/sim/rng';
-import { createSim, stepSim } from '../src/sim/state';
+import { createSim, heatTopSpeed, stepSim } from '../src/sim/state';
 import { baselineFrame } from '../src/sim/visibility';
 import { idleIntent, type CarState } from '../src/sim/types';
 
@@ -25,7 +25,7 @@ describe('bots (§9)', () => {
     while (t < CFG.race.timeCap && !sim.raceOver) {
       const leader = leaderOf(sim) ?? sim.cars[0]!;
       const intents = new Map(
-        sim.cars.map((car) => [car.id, botIntent(car, profiles[car.id]!, sim.cars, sim.track, leader)]),
+        sim.cars.map((car) => [car.id, botIntent(car, profiles[car.id]!, sim.cars, sim.track, leader, undefined, sim.props)]),
       );
       stepSim(sim, intents, DT, packFrame(sim));
       t += DT;
@@ -39,13 +39,35 @@ describe('bots (§9)', () => {
     expect(sim.cars.every((car) => Number.isFinite(car.pos.x) && Number.isFinite(car.pos.z) && Number.isFinite(car.speed))).toBe(true);
   });
 
+  it('the shipped default dial (50 %) runs a clean 4-bot heat: every bot finishes, none is left out of frame (§9 × §12)', () => {
+    // the M7 tuning pass found this heat with a bot pinned against the near pen rail: the straight reverse drove it back
+    // into the same pocket, and the grace ran out while it oscillated. The blocked aim and the steered reverse are what
+    // make the default dial clean, so the guard is on the default dial.
+    const sim = createSim(4, 1337, undefined, { laps: 4, speedScale: 0.5 });
+    const profiles = createBotProfiles(4, mulberry32(1337));
+    let t = 0;
+    const budget = CFG.race.timeCap / 0.5 + 30;
+    while (t < budget && !sim.raceOver) {
+      const leader = leaderOf(sim) ?? sim.cars[0]!;
+      const intents = new Map(
+        sim.cars.map((car) => [car.id, botIntent(car, profiles[car.id]!, sim.cars, sim.track, leader, heatTopSpeed(sim), sim.props)]),
+      );
+      stepSim(sim, intents, DT, packFrame(sim));
+      t += DT;
+    }
+    expect(sim.raceOver).toBe(true);
+    expect(sim.cars.filter((car) => car.state === 'finished').length).toBe(4);
+    expect(sim.fellOff).toBe(0);
+    expect(sim.cars.filter((car) => car.outReason === 'offscreen')).toHaveLength(0);
+  });
+
   it('bot pace stays under the bot cap: never faster than `bot.paceScale` on the straights (§9)', () => {
     const sim = createSim(1, 5, [], { laps: 8 });
     const profiles = createBotProfiles(1, mulberry32(5));
     let top = 0;
     for (let t = 0; t < 20; t += DT) {
       const car = sim.cars[0]!;
-      stepSim(sim, new Map([[car.id, botIntent(car, profiles[0]!, sim.cars, sim.track, undefined)]]), DT, baselineFrame(car.pos.x, car.pos.z));
+      stepSim(sim, new Map([[car.id, botIntent(car, profiles[0]!, sim.cars, sim.track, undefined, undefined, sim.props)]]), DT, baselineFrame(car.pos.x, car.pos.z));
       top = Math.max(top, car.speed);
     }
     expect(top).toBeLessThan(CFG.car.topSpeed * CFG.bots.paceScale * 1.05);
@@ -69,7 +91,7 @@ describe('bots (§9)', () => {
 
     for (let t = 0; t < 6; t += DT) {
       const intents = new Map<number, ReturnType<typeof botIntent>>([
-        [bot.id, botIntent(bot, profiles[0]!, sim.cars, sim.track, undefined)],
+        [bot.id, botIntent(bot, profiles[0]!, sim.cars, sim.track, undefined, undefined, sim.props)],
         [rival.id, idleIntent()],
       ]);
       stepSim(sim, intents, DT, baselineFrame(bot.pos.x, bot.pos.z));
@@ -89,7 +111,7 @@ describe('bots (§9)', () => {
     car.vx = 1.2;
     car.speed = 1.2;
 
-    const intent = botIntent(car, profiles[0]!, sim.cars, sim.track, undefined);
+    const intent = botIntent(car, profiles[0]!, sim.cars, sim.track, undefined, undefined, sim.props);
     expect(intent.throttle).toBe(0);
     expect(intent.brake).toBeGreaterThan(0);
     expect(Math.abs(intent.steer)).toBeGreaterThan(0.3); // and it turns back toward the desk
@@ -97,7 +119,7 @@ describe('bots (§9)', () => {
     // driving *along* the same edge is not an emergency: the bot keeps its throttle there
     const along = sim.cars[0]!;
     along.heading = 0; // north, parallel to the edge
-    const calm = botIntent(along, profiles[0]!, sim.cars, sim.track, undefined);
+    const calm = botIntent(along, profiles[0]!, sim.cars, sim.track, undefined, undefined, sim.props);
     expect(calm.throttle).toBeGreaterThan(0);
   });
 
@@ -116,7 +138,7 @@ describe('bots (§9)', () => {
 
     for (let t = 0; t < 8; t += DT) {
       const intents = new Map<number, ReturnType<typeof botIntent>>(
-        sim.cars.map((car) => [car.id, botIntent(car, profiles[car.id]!, sim.cars, sim.track, human)]),
+        sim.cars.map((car) => [car.id, botIntent(car, profiles[car.id]!, sim.cars, sim.track, human, undefined, sim.props)]),
       );
       stepSim(sim, intents, DT, baselineFrame(human.pos.x, human.pos.z));
     }

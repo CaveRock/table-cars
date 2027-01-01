@@ -263,6 +263,19 @@ export const CFG = {
    * their own pace *target*, never sim dynamics, so a bot can never become unbeatable.
    */
   bots: {
+    /**
+     * The bot driver's blocked-aim rule (`driverAssist`): the aim point a bot chases is moved off any `solid` or `rail`
+     * prop it would otherwise drive straight into, but only when that prop is within this many metres of the car
+     * (`aimClearProx`) and the car is below `aimClearSpeed`. The pin the rule exists for is a walking-pace event — the M7
+     * tuning pass found the low-pace dials pin cars against the pen rails at ~0.2 m/s — while a full-pace heat's normal line
+     * passes within centimetres of the same rails at 3 m/s, where the contact is a deflection the car carries through
+     * (`props.railSpeedKeep`, §8.5) and rerouting the line only costs the bot time it then spends falling out of frame.
+     * `aimClearScaled` reads `aimClearSpeed` as a fraction of the heat's ceiling instead of an absolute m/s (§12).
+     * 0 disables the corresponding test.
+     */
+    aimClearProx: 0.45,
+    aimClearSpeed: 0.6,
+    aimClearScaled: false,
     /** base pace as a fraction of the corner-speed limit; ~15 s laps at this desk (§9) */
     paceScale: 0.92,
     /** seeded ±racing-line offset from the centreline, metres */

@@ -56,6 +56,12 @@ export function carIsInFrame(car: CarState, frame: CameraFrame): boolean {
  * own `outAt`/`outProgress` are filled here because standings order needs them (§6.2); the caller owns the
  * global timer freeze. Returns how many cars went out, so the caller can apply that freeze.
  *
+ * `pace` is the heat's pace dial (§12): the out-of-view clock runs at `pace` × its §14 rates, so the grace
+ * budget means the same **distance** at every dial — the elimination zone is a fixed ~0.7 m behind the pack
+ * (§5.3), and closing rates scale with the dial, so a clock that ticked at 1 /s at every pace would make the
+ * slow halves of the slider strictly harsher than the §14 car. `grace` in wall-clock therefore becomes
+ * `grace / pace` seconds: a 50 % heat gets 6 s of grace, a 10 % heat 30 s, and 100 % is exactly the §14 rule.
+ *
  * A car that crossed the finish line earlier in this same step is already `finished`, and the loop skips
  * non-live cars: out of frame at the exact moment of finishing still counts as finishing (§5.4).
  */
@@ -65,6 +71,7 @@ export function updateOutOfView(
   dt: number,
   time: number,
   freezeUntil: number,
+  pace = 1,
 ): number {
   if (time < freezeUntil) return 0;
   const cfg = CFG.visibility;
@@ -73,7 +80,7 @@ export function updateOutOfView(
     if (car.state !== 'live') continue;
     const inFrame = carIsInFrame(car, frame);
     car.onScreen = inFrame;
-    const next = inFrame ? car.oov - cfg.recover * dt : car.oov + cfg.drain * dt;
+    const next = inFrame ? car.oov - cfg.recover * pace * dt : car.oov + cfg.drain * pace * dt;
     car.oov = Math.min(cfg.grace, Math.max(0, next));
     if (car.oov >= cfg.grace) {
       car.state = 'out';
