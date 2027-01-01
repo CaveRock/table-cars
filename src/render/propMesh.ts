@@ -270,19 +270,25 @@ function loosePen(g: THREE.Group, L: number, W: number, H: number): void {
  * is drawn outside it, because the pivot is the one part of a seesaw that does not move.
  */
 function seesawRuler(g: THREE.Group, tiltNode: THREE.Group, L: number, W: number, H: number, texture: THREE.Texture): void {
-  const fulcrum = new THREE.Mesh(new THREE.ConeGeometry(W * 0.22, H * 5, 4), flat(0x6d7683));
-  fulcrum.rotation.y = Math.PI / 4;
-  fulcrum.position.set(0, H * 2.5, 0);
-  g.add(fulcrum);
-  slab(g, flat(0x9aa1ab), W * 0.3, W * 0.3, H * 1.2, 0, 0, 0);
+  // the pencil it is balanced on: a cylinder across the ruler, which is the pivot the sim rocks about
+  const plank = 0.01;
+  const pivot = H - plank;
+  const pencil = new THREE.Mesh(new THREE.CylinderGeometry(pivot * 0.55, pivot * 0.55, W * 0.92, 12), flat(0xe8c33b));
+  pencil.rotation.z = Math.PI / 2;
+  pencil.position.y = pivot * 0.55;
+  g.add(pencil);
+  slab(g, flat(0x9aa1ab), W * 0.12, W * 0.9, pivot * 0.2, 0, 0, pivot * 0.45);
 
-  slab(tiltNode, flat(0xc9a45e), L, W, H, 0, 0, 0);
+  // the plank is built around its own origin, and that origin is lifted to the pivot, so rocking the group rocks the ruler
+  // about the pencil rather than about the desk surface
+  tiltNode.position.y = pivot;
+  slab(tiltNode, flat(0xc9a45e), L, W, plank, 0, 0, 0);
   const face = new THREE.Mesh(new THREE.PlaneGeometry(W * 0.94, L * 0.98), new THREE.MeshLambertMaterial({ map: texture }));
   face.rotation.x = -Math.PI / 2;
-  face.position.y = H + 0.0004;
+  face.position.y = plank + 0.0004;
   tiltNode.add(face);
   // the metal edge along one side, which is the part a car clips
-  slab(tiltNode, flat(0xaeb6c1), L, W * 0.1, H * 1.6, 0, -W * 0.45, 0);
+  slab(tiltNode, flat(0xaeb6c1), L, W * 0.1, plank * 1.6, 0, -W * 0.45, 0);
 }
 
 /** The paper aeroplane (§8.7): two delta wings and a keel, from a folded sheet. Flat art, so the wings are unlit paper. */

@@ -214,9 +214,9 @@ export const DESK_PROPS: PropDef[] = [
   // blocking (a pen is a thing you hit), so they stay off the lane like everything else that blocks. The seesaw ruler sits at the
   // near lip of the jump gap — off the centreline the bots run, on the line a car runs wide onto — so tipping it can drop that car
   // into the gap it was meant to clear. The aeroplane is `debris`: it never blocks, and a car that touches it sends it flying.
-  { id: 'loose-pen-b', kind: 'roller', model: 'loosePen', pos: [-1.6, -1.02], rot: 0.6, size: [0.14, 0.016, 0.012], restitution: 0.15 },
-  { id: 'loose-pencil-c', kind: 'roller', model: 'loosePen', pos: [1.55, -0.98], rot: -0.35, size: [0.16, 0.016, 0.012], restitution: 0.15 },
-  { id: 'ruler-seesaw', kind: 'seesaw', model: 'seesawRuler', pos: [0.02, 0.47], rot: Math.PI / 2, size: [0.26, 0.24, 0.01], gripMul: 1.15 },
+  { id: 'loose-pen-b', kind: 'roller', model: 'loosePen', pos: [-1.6, -1.02], rot: 0.35, size: [0.15, 0.02, 0.014], restitution: 0.15 },
+  { id: 'loose-pencil-c', kind: 'roller', model: 'loosePen', pos: [1.6, -0.55], rot: -0.5, size: [0.17, 0.02, 0.014], restitution: 0.15 },
+  { id: 'ruler-seesaw', kind: 'seesaw', model: 'seesawRuler', pos: [0.02, 0.55], rot: Math.PI / 2, size: [0.26, 0.24, 0.022], gripMul: 1.15 },
   { id: 'paper-plane', kind: 'debris', model: 'paperPlane', pos: [-1.5, -0.78], rot: 0.9, size: [0.16, 0.12, 0.004] },
 ];
 
