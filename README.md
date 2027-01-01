@@ -5,9 +5,10 @@ landed its audio system (§11) — every engine note, bonk, thud and fanfare is 
 perf pass (§15/§16), and the **M8** dynamic props pass made part of the stationery move: loose pens roll when they are hit, the ruler
 seesaw tips under a car standing on it, the paper aeroplane is flung rather than collided with, and a car arriving at a pen rail fast
 enough rides up onto it instead of clipping it (§8.7, §8.5). A setup screen
-assigns the four slots (WASD, arrows, gamepads hot-plugged by pressing a button, bots fill whatever nobody claims), the grid
+assigns the four slots (WASD, arrows, gamepads hot-plugged by pressing a button, bots fill whatever nobody claims) — and it opens on
+the **solo line-up**: one human on WASD against three bots at 40 % pace, which is the heat most people play first. The grid
 counts `3…2…1…GO` before the heat starts, and the pause menu and results table bracket every race. Lap goal and desk mode are
-per-heat options, a **pace slider** runs the heat at anything down to a tenth of the 2.00 m/s car, and **SAFE DESK** rescues edge
+per-heat options, a **pace slider** opens at 40 % of the 2.00 m/s car (0.80 m/s) and runs the heat at anything down to a tenth of it, and **SAFE DESK** rescues edge
 overshoots instead of dropping cars off the table (§7.6). Heat results — finish
 order, walkover, `DNF (time)` at the cap — stand in a results table with RACE AGAIN / CHANGE PLAYERS. Underneath is the M5 desk:
 cars shove each other with the shove bonus, teeter on the table edge before falling off, and are eliminated when their
@@ -53,9 +54,9 @@ is watched and screenshotted without hands on keys.
 | Restart the heat | `R` | | |
 | Pause / resume (menu: Resume / Restart / Back to setup) | `Esc` | | |
 
-Four slots always exist (§3.1): P1 takes the WASD half, P2 the arrow half, and P3/P4 wait for gamepads — hot-plugged by
-pressing any button on the pad during setup or the countdown, with `I J K L` as a fallback keyboard while a pad slot has no
-pad. Whatever nobody claims is driven by a bot. A pad unplugged mid-race hands its car to a bot for the rest of the heat.
+Four slots always exist (§3.1), and the setup screen opens on the solo line-up: P1 takes the WASD half and **P2/P3/P4 start as bots**.
+A second player claims P2 with the arrow half, a third the `I J K L` half, and gamepads hot-plug by pressing any button on the pad during
+setup or the countdown. Whatever nobody claims is driven by a bot. A pad unplugged mid-race hands its car to a bot for the rest of the heat.
 
 The game pauses automatically when the window is resized, blurred, or hidden — this is deliberate, because the
 fixed camera frame is what makes off-screen elimination fair (§5.1).
@@ -268,7 +269,7 @@ second road; that is a map change, so it is an open question (§19.2) rather tha
   infinite extension of a gate line on the far side of the desk).
 - The camera retargets only after a challenger has clearly led (§5.2); a car a whole frame behind reads
   `OFF FRAME` with the drain bar.
-- Sim is deterministic for identical inputs (unit test, and one that replays a struck loose pen step by step). 194 unit tests pass.
+- Sim is deterministic for identical inputs (unit test, and one that replays a struck loose pen step by step). 195 unit tests pass.
 
 ### M4 — stationery, surfaces, jumps (measured headlessly with `tools/heat-report.ts`, seen in Chromium)
 
@@ -422,9 +423,12 @@ second road; that is a map change, so it is an open question (§19.2) rather tha
 - **Nothing moved the full-pace measurements**: `heat-report` 36.87 s bare / 36.94 s furnished, `modes-report` 41.87 s / 4 finished / 0 falls /
   0 off-screen outs on both desks, `tuning-report` 100 % × 4 laps 41.5 s with a 10.09 s best lap. Only the 50 % cells shifted, by 0.2 s (67.6 → 67.4 s, best
   lap 16.42 s unchanged), where the seesaw is on the line a wide car uses — see `TUNING_NOTES.md`.
+- **Solo is the default now.** The setup screen opens on one human (P1 · WASD) with P2/P3/P4 bot-filled, and the pace slider opens at
+  `car.paceDefault` 0.4 — 0.80 m/s. `tools/tuning-report.ts` runs the dial off that default, so the grid's middle cell is 40 % now:
+  83.1 s for 4 laps, 4/4 finished, 0 falls, 0 camera outs, 20.16 s best lap. The other cells are untouched (41.5 / 128.6 / 297.3 s).
 - **The drawn desk got heavier, a little.** In Chromium `__desk.loop()` now reports 96 draw calls and 3 812 triangles per presented frame
   (from 73 and 3 604), with `rafHz` 165 / `renderSkip` 3 / `presentedFps` 55 unchanged — the three new models are a handful of primitives each.
-- 194 unit tests pass (19 files).
+- 195 unit tests pass (19 files).
 
 ### M6 — game modes (measured headlessly with `tools/modes-report.ts`, flow verified in Chromium)
 

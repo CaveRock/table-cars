@@ -39,12 +39,13 @@ export const M2_SLOTS: SlotDefinition[] = [
 ];
 
 /**
- * The M6 default line-up (§3.1): P1 keyboard A, P2 keyboard B, the two open slots bot-filled.
- * The setup screen recycles any slot (keyboard halves, IJKL, bot), and a pad button press claims an open slot.
+ * The shipped default line-up (§3.1): one human on keyboard A, the other three slots bot-filled.
+ * Most heats are played solo, so the desk starts full without anybody touching the setup screen, and the three
+ * open slots are where a second keyboard half or a pad lands. The setup screen recycles any slot.
  */
 export const M6_DEFAULT_SLOTS: SlotDefinition[] = [
   { source: 'keyboardA', label: 'P1 · WASD' },
-  { source: 'keyboardB', label: 'P2 · arrows' },
+  { source: 'bot', label: 'P2 · bot' },
   { source: 'bot', label: 'P3 · bot' },
   { source: 'bot', label: 'P4 · bot' },
 ];

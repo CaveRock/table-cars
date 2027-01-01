@@ -53,8 +53,8 @@ export const CFG = {
      * both cars on the road. `tests/pace.test.ts` checks a 10 % heat still laps.
      */
     paceMin: 0.1,
-    /** The pace the setup screen opens at (§12): half the §14 car — 1.00 m/s. The slider still tops out at 100 %: the full car is one drag away. */
-    paceDefault: 0.5,
+    /** The pace the setup screen opens at (§12): two fifths of the §14 car — 0.80 m/s, the pace a solo player against three bots is comfortable at. The slider still tops out at 100 %: the full car is a drag away. */
+    paceDefault: 0.4,
     accel: 3.2,
     brakeForce: 5.0,
     maxReverse: 0.6,

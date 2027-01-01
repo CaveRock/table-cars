@@ -2,6 +2,22 @@
 
 Changes to `src/config.ts` values, with the reason (GAME_SPEC §16). Newest milestone section first.
 
+## Solo defaults: one human, three bots, 40 % pace (`car.paceDefault`, `src/input/slots.ts`, `src/ui/setup.ts`)
+
+**No sim value moved.** These are the two things a player meets before pressing RACE, and both were tuned for the heat most people actually
+play: alone, against bots.
+
+| knob / default | value | why |
+|---|---|---|
+| shipped line-up (`M6_DEFAULT_SLOTS`, `defaultSetupState`) | P1 keyboard A, P2/P3/P4 **bot** | the previous default claimed P2 for the arrow half, so a solo player started a 4-car heat with an empty seat nobody had chosen, and the second car sat on the keyboard nobody was using. Three bot slots are also where a second and third player land: the cycle now hands out `arrows` and then `IJKL` when a slot is clicked, which the previous line-up had already locked up |
+| `car.paceDefault` | 0.5 → **0.4** (0.80 m/s) | the dial is the setup screen's only handling control, and at 50 % a first-time solo player is driving a 1.00 m/s car through 2.94 m hairpins against three bots that run their own seeded pace. 40 % is the same handling at a lower ceiling with the full §14 car still a drag away |
+
+**Measured.** The 40 % cell was not in the tuning grid before (the grid runs `1.0, car.paceDefault, 0.25, car.paceMin`), so `tools/tuning-report.ts`
+was re-run: 40 % × 4 laps finishes 83.1 s, 4/4 finished, 0 falls, 0 camera outs, best lap 20.16 s — the same clean shape as the 50 % cell it replaces
+(67.4 s) with more room in it. The 100 %, 25 % and 10 % cells are unchanged (41.5 / 128.6 / 297.3 s), as are `heat-report` 36.87 / 36.94 s and
+`modes-report` 41.87 s / 4 finished / 0 falls / 0 outs, which measure at their own stated pace rather than at the default. `tests/pace.test.ts` and
+`tests/slots.test.ts` now assert the new defaults, including that a pad claims P2 rather than P3 in the solo line-up and never touches a keyboard half.
+
 ## M8 dynamic props: the §8.7 line-up, and a pen rail you can ride up onto (`props.*`, `src/sim/props.ts`, `src/sim/state.ts`)
 
 **No existing prop, car or collision value moved.** Every new number below is a new knob for a kind that did not exist before, so the

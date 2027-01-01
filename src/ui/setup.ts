@@ -19,7 +19,7 @@ export interface SetupState {
   volume: number;
   /**
    * The pace dial (§12): a fraction of `car.topSpeed`, `car.paceMin … 1`. The slider tops out at 1 — the §14 car — and
-   * opens at `car.paceDefault` (50 %): the same handling at a lower ceiling, one drag from full speed.
+   * opens at `car.paceDefault` (40 %): a solo heat against three bots is the heat most people play first.
    */
   speedScale: number;
 }
@@ -57,7 +57,7 @@ const CYCLE: SlotSource[] = ['keyboardA', 'keyboardB', 'keyboardC', 'bot', 'game
 export function defaultSetupState(): SetupState {
   const lineup: SlotDefinition[] = [
     { source: 'keyboardA', label: labelForSource('keyboardA', 0) },
-    { source: 'keyboardB', label: labelForSource('keyboardB', 1) },
+    { source: 'bot', label: labelForSource('bot', 1) },
     { source: 'bot', label: labelForSource('bot', 2) },
     { source: 'bot', label: labelForSource('bot', 3) },
   ];
@@ -138,9 +138,14 @@ export class SetupScreen {
 
   private render(): void {
     const pads = this.handlers.connectedPads();
+    // the hint names the slots that are actually open, which on the solo default are P2 / P3 / P4
+    const open = this.state.lineup
+      .map((slot, index) => (slot.source === 'bot' || slot.source === 'gamepad' ? `P${index + 1}` : null))
+      .filter((p) => p !== null)
+      .join(' / ');
     const padRow = pads.length
       ? pads.map((pad) => `<span class="pad">🎮 ${pad.id.slice(0, 34)}</span>`).join(' ')
-      : `<span class="dim">no pad seen — press a button on one to claim P3 / P4</span>`;
+      : `<span class="dim">no pad seen — press a button on one to claim ${open || 'a slot'}</span>`;
 
     const cards = this.state.lineup
       .map((slot, index) => {
@@ -191,7 +196,7 @@ export class SetupScreen {
           <span class="dim">— 100 % is the full-speed car; lower it if 2.00 m/s is too quick to handle</span>
         </div>
         <button class="setup-race" id="setup-race">RACE <span class="dim">or press Enter</span></button>
-        <div class="setup-line dim">P1 WASD · P2 arrows · Esc pause · R restart · H telemetry</div>
+        <div class="setup-line dim">solo by default: P1 WASD against three bots · click a slot for arrows / IJKL / a pad · Esc pause · R restart · H telemetry</div>
       </div>`;
 
     const $ = (selector: string): HTMLElement | null => this.root.querySelector(selector);
