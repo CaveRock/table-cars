@@ -143,6 +143,7 @@ function startRace(state: SetupState, options: RaceOptions = {}, skipCountdown =
 
   raceAnnounced = false;
   paused = false;
+  hud.setPaused(false); // the pause panel is a DOM overlay: clearing the flag does not hide it (§13)
   lastCountdownShown = null;
   nextWarnAt = 0;
   audio.setMuted(!state.sound);
@@ -173,6 +174,7 @@ function gotoSetup(): void {
   sim = newSim(defaultSetupState().safeDesk ? 'safe' : 'lethal');
   botDrivers = new Map();
   paused = false;
+  hud.setPaused(false); // same as in `startRace`: the panel has to be hidden, not just the flag cleared (§13)
   raceAnnounced = true; // the results panel already stood; the setup screen replaces it
   hud.clearRaceOver();
   hud.setCountdown(null);
