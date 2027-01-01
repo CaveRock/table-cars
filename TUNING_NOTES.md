@@ -2,6 +2,37 @@
 
 Changes to `src/config.ts` values, with the reason (GAME_SPEC §16). Newest milestone section first.
 
+## The lead car is guaranteed on frame (playtest fix, `src/render/cameraRig.ts`, `camera.leadHoldMargin`)
+
+**New `camera.leadHoldMargin: 0.05 m`** (§14). A slow-pace playtest saw the human lead car sit out of the viewport while
+leading. Three gaps in the lead-hold rule, all visible only once measured with the game's own loop interleaving (rig ticks
+once per ~60 Hz frame, the sim substeps against the frame frozen at the top of the tick — `tools/camera-report.ts` now uses
+that timing too; stepping the rig per 1/120 s substep, as it used to, hid the lag entirely):
+
+1. **The presented target could lag out of the lead's hold band.** `aimAxis` may place the *aim* at the very edge of the
+   lead's band (the cheapest framing that holds it), and the damped follow chases that aim with lag — at exactly the frames
+   where the lead was against the frame edge. The hold is now enforced on the target the rig *presents*: after the follow,
+   the target is clamped into the lead's band with 0.05 m of slack, so neither the follow lag nor the sim reading the frame
+   one tick late can put the lead over the edge.
+2. **The hold band ignored car height.** The band used the ground quad while `carIsInFrame` projects with the height term
+   `(y − desk)·cos(pitch)` — an airborne lead (or one on the 12 mm ruler bridge) slipped out of a frame the rig believed it
+   held, and `holdsLeadCar` (the urgency trigger) believed it too. The band is now the exact mirror of `carIsInFrame`: same
+   corners, same margin, same projection.
+3. **The hold dropped the car at the finish line.** `aimAtPack`/`holdsLeadCar` held only `state === 'live'` cars, so when the
+   leader took the flag while trailers kept racing (§6.2 keeps them racing for their own positions), the camera followed the
+   pack and the car leading the race — the one the perk belongs to — went off frame for the rest of the heat. The held set is
+   now every car not eliminated, and the front car is the top of the standings, finished included.
+
+`main.ts` also moves the rig *before* the sim substeps, so the out-of-view rule tests against the frame being presented
+rather than the previous tick's.
+
+Not a change to the elimination rules: the out-of-view clock still applies to every live car (§5.4). What changed is that
+the camera can no longer *create* the situation where the lead is the one car draining. Measured
+(`tools/camera-report.ts`, now at 60 Hz interleaving): lead car off frame 0 % in every framing, worst trailer oov 3.00 s
+with 1 offscreen out per heat — the rule still outs trailers, never the leader. New guards in `tests/camera.test.ts`: every
+frame of a moving heat judged on the frozen frame, the finished leader still held while a chaser races, and an airborne lead
+held by its projected quad.
+
 ## Pace dial on the setup screen (`car.paceMin`, `src/ui/setup.ts`, `src/sim/car.ts`)
 
 **New `car.paceMin: 0.1`** (§14). The setup screen gained a slider whose **top end is the §14 car** — 100 % is

@@ -19,6 +19,9 @@ import { createSim, stepSim, type SimState } from '../src/sim/state.ts';
 
 const DT = CFG.physics.dt;
 const MAX_TIME = 180;
+/** Presentation-rate tick (§8.1): the rig moves once per frame, the sim steps twice against that frame — exactly main.ts. */
+const RAF = 1 / 60;
+const SUBSTEPS = 2;
 /** a wide spread, so the pack genuinely sits across two lanes at once (a human heat does this constantly) */
 const PACE = [1.0, 0.78];
 /** 16:9: the intended play shape (§5.1) */
@@ -97,19 +100,9 @@ function runHeat({ mode, onDesk, keep }: { mode: CameraMode; onDesk: boolean; ke
   let minZ = Infinity;
   let maxZ = -Infinity;
 
-  for (let time = 0; time < MAX_TIME && !sim.raceOver; time += DT) {
-    const leader = leaderOf(sim) ?? sim.cars[0]!;
-    const intents = new Map(
-      sim.cars.map((car, i) => [
-        car.id,
-        followTrackIntent(car, sim.track, {
-          speedScale: keep ? frameKeepScale(car, leader, PACE[i] ?? 0.9) : PACE[i] ?? 0.9,
-        }),
-      ]),
-    );
-
-    // the sim is tested against the frame the camera is presenting, exactly as main.ts does (§5.3)
-    const target = rig.update(sim.cars, leader, frame, DT);
+  for (let time = 0; time < MAX_TIME && !sim.raceOver; time += RAF) {
+    // the rig moves once per presentation frame, then the sim substeps against that frame — main.ts's interleaving
+    const target = rig.update(sim.cars, leaderOf(sim) ?? sim.cars[0]!, frame, RAF);
     minX = Math.min(minX, target.x);
     maxX = Math.max(maxX, target.x);
     minZ = Math.min(minZ, target.z);
@@ -126,12 +119,23 @@ function runHeat({ mode, onDesk, keep }: { mode: CameraMode; onDesk: boolean; ke
     worstVoid = Math.max(worstVoid, voidFraction);
     frames++;
 
-    stepSim(sim, intents, DT, { targetX: target.x, targetZ: target.z, w: frame.w, h: frame.h });
+    for (let s = 0; s < SUBSTEPS; s++) {
+      const leader = leaderOf(sim) ?? sim.cars[0]!;
+      const intents = new Map(
+        sim.cars.map((car, i) => [
+          car.id,
+          followTrackIntent(car, sim.track, {
+            speedScale: keep ? frameKeepScale(car, leader, PACE[i] ?? 0.9) : PACE[i] ?? 0.9,
+          }),
+        ]),
+      );
+      stepSim(sim, intents, DT, { targetX: target.x, targetZ: target.z, w: frame.w, h: frame.h });
+    }
 
     for (const car of sim.cars) {
       if (car.state !== 'live') continue;
-      liveTime.set(car.id, (liveTime.get(car.id) ?? 0) + DT);
-      if (car.onScreen) onFrameTime.set(car.id, (onFrameTime.get(car.id) ?? 0) + DT);
+      liveTime.set(car.id, (liveTime.get(car.id) ?? 0) + RAF);
+      if (car.onScreen) onFrameTime.set(car.id, (onFrameTime.get(car.id) ?? 0) + RAF);
       worstOov.set(car.id, Math.max(worstOov.get(car.id) ?? 0, car.oov));
     }
 
@@ -150,8 +154,10 @@ function runHeat({ mode, onDesk, keep }: { mode: CameraMode; onDesk: boolean; ke
       }
       if (!live.some((car) => car.onScreen)) nobodyHome++;
 
-      // the lead rule (§5.2): the frame must hold the car at the front of the pack, every frame
-      const front = live.reduce((best, car) => (car.progress > best.progress ? car : best), live[0]!);
+      // the lead rule (§5.2): the frame must hold the car at the front of the race — finished included — every frame
+      const front = sim.cars
+        .filter((car) => car.state !== 'out')
+        .reduce((best, car) => (car.progress > best.progress ? car : best), sim.cars[0]!);
       if (front.onScreen) leadHome++;
       else leadOut++;
 

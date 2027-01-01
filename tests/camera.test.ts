@@ -204,6 +204,68 @@ describe('the cars, not the desk, decide where the frame sits (§5.2)', () => {
     expect(carIsInFrame(lead, baselineFrame(target.x, target.z))).toBe(true);
   });
 
+  it('holds the lead car on every frame of a moving heat, judged on the frozen frame the sim steps against (§5.2, §5.3)', () => {
+    // The game loop updates the rig once per presentation frame and steps the sim twice against that frame. A lead
+    // car driving at full pace out of the pack is the case where the damped follow can lag the aim: the presented
+    // target is clamped into the lead's hold band with slack, so no tick of the heat may see the lead out of frame.
+    const lead = carAt(0, -1.4, -1.05);
+    lead.progress = 40;
+    const trailer = carAt(1, -1.4, -0.37);
+    trailer.progress = 39;
+    const cars = [lead, trailer];
+    const rig = new CameraRig();
+    rig.resetToPack(cars);
+    let target = rig.current();
+    let offFrames = 0;
+    for (let t = 0; t < 180; t += 1 / 60) {
+      // the sim reads the previous presented target while the lead keeps driving east along lane 1
+      if (!carIsInFrame(lead, baselineFrame(target.x, target.z))) offFrames++;
+      lead.pos.x = Math.min(1.45, lead.pos.x + 2.0 / 60);
+      lead.vx = 2.0;
+      trailer.pos.x = Math.min(1.2, trailer.pos.x + 1.0 / 60);
+      target = rig.update(cars, lead, FRAME, 1 / 60);
+    }
+    expect(offFrames).toBe(0);
+    expect(carIsInFrame(lead, baselineFrame(target.x, target.z))).toBe(true);
+  });
+
+  it('keeps holding the lead car after it finishes and the heat runs on for the rest (§5.2, §6.2)', () => {
+    // the slow-pace playtest case: the leader takes the flag while the trailers keep racing. The lead's guaranteed
+    // place on screen belongs to the car at the front of the race, finished included — not only to live cars.
+    const winner = carAt(0, -1.5, 0.8);
+    winner.state = 'finished';
+    winner.finishPosition = 1;
+    winner.progress = 52.8;
+    const chaser = carAt(1, 1.2, -1.05);
+    chaser.progress = 30;
+    const cars = [winner, chaser];
+    const rig = new CameraRig();
+    rig.resetToPack([chaser]); // the camera is on the pack, far from the parked winner
+    let target = rig.current();
+    for (let t = 0; t < 120; t += 1 / 60) target = rig.update(cars, undefined, FRAME, 1 / 60);
+    expect(carIsInFrame(winner, baselineFrame(target.x, target.z))).toBe(true);
+  });
+
+  it('holds the lead car by its projected quad, so an airborne lead is not let out of the frame (§5.2, §5.3)', () => {
+    // the hold band must use the same corners and height term `carIsInFrame` uses: a car at height reads *higher* on
+    // screen, so a band computed from the ground quad holds a car the frame has already lost.
+    const lead = carAt(0, 0, -1.18); // against the far edge, about to be dropped out of the top of the frame
+    lead.progress = 30;
+    lead.y = 0.25;
+    lead.grounded = false;
+    const trailer = carAt(1, 0, 0.3);
+    trailer.progress = 29;
+    const cars = [lead, trailer];
+    const anchor = { x: 0, z: 0.3 };
+    const aimed = aimAtPack(anchor, anchor, cars, FRAME);
+    expect(carIsInFrame(lead, baselineFrame(aimed.x, aimed.z))).toBe(true);
+    const rig = new CameraRig();
+    rig.reset(anchor.x, anchor.z);
+    let target = rig.current();
+    for (let t = 0; t < 60; t += 1 / 60) target = rig.update(cars, lead, FRAME, 1 / 60);
+    expect(carIsInFrame(lead, baselineFrame(target.x, target.z))).toBe(true);
+  });
+
   it('still holds the lead car when the optional desk-edge limit is on', () => {
     withDeskLimit(() => {
       const lead = carAt(0, 1.55, -1.05);

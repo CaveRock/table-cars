@@ -50,6 +50,7 @@ export type FrameSize = { w: number; h: number };
 
 const DEG_TO_RAD = Math.PI / 180;
 const SIN_PITCH = Math.sin(CFG.camera.pitchDeg * DEG_TO_RAD);
+const COS_PITCH = Math.cos(CFG.camera.pitchDeg * DEG_TO_RAD);
 
 /**
  * The pack's average ground position and velocity: the centrepoint the frame is held on (§5.2).
@@ -109,19 +110,55 @@ function clampAxis(value: number, frameHalf: number, deskHalf: number): number {
 }
 
 /**
- * Where the target has to sit on one axis for one car to be inside the frame: the frame's edge has to reach the
- * car's far corner and its near corner. Matches `carIsInFrame` (§5.3), including its forgiveness margin.
+ * The car the frame is required to hold (§5.2): the top of the standings — the highest-progress car that has not
+ * fallen out of the race, **finished cars included**. Being in the lead is worth a guaranteed place on screen, and
+ * the perk follows the leader past the finish line: while a decided heat keeps running for the remaining runners
+ * (§6.2), their camera must not drop the car that is leading it.
  */
-function carInterval(corners: { x: number; z: number }[], axis: 'x' | 'z', frameHalf: number): { lo: number; hi: number; center: number } {
-  const at = (c: { x: number; z: number }): number => (axis === 'x' ? c.x : c.z);
+export function frameLeadCar(cars: CarState[]): CarState | undefined {
+  let front: CarState | undefined;
+  for (const car of cars) {
+    if (car.state === 'out') continue;
+    if (front === undefined || car.progress > front.progress) front = car;
+  }
+  return front;
+}
+
+/**
+ * Where the target has to sit on one axis for one car to be inside the frame: the frame's edge has to reach the
+ * car's far corner and its near corner. This is the **exact mirror of `carIsInFrame`** (§5.3) — same corners, same
+ * forgiveness margin, and the same height term: screen height is `(y − desk)·cos(pitch) − (z − targetZ)·sin(pitch)`,
+ * so an airborne car (or one standing on the ruler bridge) needs a lower z-target than the same car grounded. With
+ * the band computed from the ground quad instead, the rig believes it holds a jumping lead while the frame does not,
+ * and the urgency never fires to catch it.
+ */
+function carIntervalOnAxis(car: CarState, axis: 'x' | 'z', frame: FrameSize): { lo: number; hi: number; center: number } {
+  const margin = CFG.visibility.frameMargin;
   let min = Infinity;
   let max = -Infinity;
-  for (const corner of corners) {
-    min = Math.min(min, at(corner));
-    max = Math.max(max, at(corner));
+  for (const corner of carCorners(car)) {
+    const at = axis === 'x' ? corner.x : corner.z;
+    min = Math.min(min, at);
+    max = Math.max(max, at);
   }
-  const margin = CFG.visibility.frameMargin;
-  return { lo: max - frameHalf - margin, hi: min + frameHalf + margin, center: (min + max) / 2 };
+  if (axis === 'x') {
+    const half = frame.w / 2 + margin;
+    return { lo: max - half, hi: min + half, center: (min + max) / 2 };
+  }
+  // Screen space: sy = lift − z·sin(pitch) + targetZ·sin(pitch), with lift the car's height above the desk.
+  // Solving `carIsInFrame`'s overlap test for targetZ gives the band directly.
+  const half = frame.h / 2 + margin;
+  const lift = (car.y - CFG.desk.topY) * COS_PITCH;
+  let baseMin = Infinity;
+  let baseMax = -Infinity;
+  for (const corner of carCorners(car)) {
+    const base = lift - corner.z * SIN_PITCH;
+    baseMin = Math.min(baseMin, base);
+    baseMax = Math.max(baseMax, base);
+  }
+  const lo = (-half - baseMax) / SIN_PITCH;
+  const hi = (half - baseMin) / SIN_PITCH;
+  return { lo, hi, center: (lo + hi) / 2 };
 }
 
 /** The cars this target actually holds inside the frame. */
@@ -236,7 +273,8 @@ interface CarInterval {
 
 /**
  * The aim for both axes: the pack centroid anchor, moved only as far as holding the cars requires, and never to a
- * framing that leaves the lead car out of the frame (§5.2).
+ * framing that leaves the lead car out of the frame (§5.2). The held set is every car still in the race — live or
+ * finished — so the leader's place on screen survives their own finish while the heat runs on for the rest.
  */
 export function aimAtPack(
   anchor: CameraTarget,
@@ -244,17 +282,15 @@ export function aimAtPack(
   cars: CarState[],
   frame: FrameSize,
 ): CameraTarget {
-  const live = cars.filter((car) => car.state === 'live');
-  if (live.length === 0) return clampTargetToDesk(anchor, frame);
+  const held = cars.filter((car) => car.state !== 'out');
+  if (held.length === 0) return clampTargetToDesk(anchor, frame);
+  const front = frameLeadCar(held)!;
   const { halfX, halfZ } = frameFootprint(frame);
-  let front = live[0]!;
-  for (const car of live) if (car.progress > front.progress) front = car;
-  const spans = live.map((car) => {
-    const corners = carCorners(car);
+  const spans = held.map((car) => {
     const isFront = car.id === front.id;
     return {
-      x: { ...carInterval(corners, 'x', halfX), front: isFront },
-      z: { ...carInterval(corners, 'z', halfZ), front: isFront },
+      x: { ...carIntervalOnAxis(car, 'x', frame), front: isFront },
+      z: { ...carIntervalOnAxis(car, 'z', frame), front: isFront },
     };
   });
   return {
@@ -307,21 +343,46 @@ export class CameraRig {
       const k = 1 - Math.exp(-omega * dt);
       this.target.x += (desired.x - this.target.x) * k;
       this.target.z += (desired.z - this.target.z) * k;
+      // The follow is a lagged follower of an aim that holds the lead; the damped follow can still lag the *presented*
+      // target out of the lead's band at exactly the frames where the aim parked the band against the frame edge.
+      // The lead hold is therefore a hard constraint on the target the rig presents, not only on the aim it seeks:
+      // clamping into the lead's band with `leadHoldMargin` of slack means follow lag can never put the lead car over
+      // the frame edge, and the out-of-view clock (§5.3) never sees the lead it promised.
+      this.enforceLeadHold(cars, frame);
     }
     return { x: this.target.x, z: this.target.z };
   }
 
   /** Is the car at the front of the pack fully inside the frame the rig is presenting right now? (§5.2, §5.3) */
   private holdsLeadCar(cars: CarState[], frame: FrameSize): boolean {
-    const { halfX, halfZ } = frameFootprint(frame);
-    let lead: CarState | undefined;
-    for (const car of cars) {
-      if (car.state === 'live' && (lead === undefined || car.progress > lead.progress)) lead = car;
-    }
+    const lead = frameLeadCar(cars);
     if (!lead) return true; // nobody racing: nothing to hold, nothing to urge back
-    const x = carInterval(carCorners(lead), 'x', halfX);
-    const z = carInterval(carCorners(lead), 'z', halfZ);
+    const x = carIntervalOnAxis(lead, 'x', frame);
+    const z = carIntervalOnAxis(lead, 'z', frame);
     return this.target.x >= x.lo && this.target.x <= x.hi && this.target.z >= z.lo && this.target.z <= z.hi;
+  }
+
+  /**
+   * Pull the presented target back into the lead car's hold band, keeping `camera.leadHoldMargin` of slack inside it
+   * so the lag between the aim and the follow cannot undo the clamp on the next tick. When the desk-edge limit makes
+   * the slack band unreachable it falls back to the plain band, and when even that is unreachable (the limit forbids
+   * any framing that holds the lead) it leaves the target where the aim already chose the closest legal framing.
+   */
+  private enforceLeadHold(cars: CarState[], frame: FrameSize): void {
+    const lead = frameLeadCar(cars);
+    if (!lead) return;
+    const slack = CFG.camera.leadHoldMargin;
+    const { halfZ } = frameFootprint(frame);
+    const clampAxis = (value: number, iv: { lo: number; hi: number }, limit: number): number => {
+      const lo = Math.max(iv.lo + slack, -limit);
+      const hi = Math.min(iv.hi - slack, limit);
+      if (lo <= hi) return Math.max(lo, Math.min(hi, value));
+      const lo0 = Math.max(iv.lo, -limit);
+      const hi0 = Math.min(iv.hi, limit);
+      return lo0 <= hi0 ? Math.max(lo0, Math.min(hi0, value)) : value;
+    };
+    this.target.x = clampAxis(this.target.x, carIntervalOnAxis(lead, 'x', frame), deskLimit(frame.w / 2, CFG.desk.halfX));
+    this.target.z = clampAxis(this.target.z, carIntervalOnAxis(lead, 'z', frame), deskLimit(halfZ, CFG.desk.halfZ));
   }
 
   /** The un-smoothed point the rig is aiming at, clamped onto the desk. */

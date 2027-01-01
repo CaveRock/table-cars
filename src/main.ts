@@ -396,10 +396,14 @@ function frame(now: number): void {
   last = now;
   rafHz += (Math.min(Math.max(1 / Math.max(raw, 1e-4), 20), 400) - rafHz) * 0.08;
 
-  // the out-of-view rule needs the camera the sim is currently presenting (§5.3)
+  // The camera moves first (§5.3): the frame the sim steps against is the frame being presented, and the rig clamps
+  // that frame onto the lead car with `camera.leadHoldMargin` of slack, so the out-of-view clock never sees the lead
+  // the camera promised — follow lag cannot spill it over the frame edge.
+  const cameraTarget = rig.update(sim.cars, leaderOf(sim), stage.frame, raw);
+  applyCamera(stage.camera, stage.frame, cameraTarget);
   const cameraFrame = {
-    targetX: rig.current().x,
-    targetZ: rig.current().z,
+    targetX: cameraTarget.x,
+    targetZ: cameraTarget.z,
     w: stage.frame.w,
     h: stage.frame.h,
   };
@@ -455,11 +459,10 @@ function frame(now: number): void {
   // marks and puffs age with real time, and freeze with the race
   fx.update(sim.cars, paused ? 0 : raw);
 
-  // the frame is held on the pack centroid (§5.2); the hysteresis leader still drives the gaps, the assist and the bots
+  // the frame was already moved and applied at the top of the tick (§5.3); the hysteresis leader still drives the gaps,
+  // the assist and the bots
   const leader = leaderOf(sim);
-  const target = rig.update(sim.cars, leader, stage.frame, raw);
-  applyCamera(stage.camera, stage.frame, target);
-  // off-frame arrows are pinned to the frame the player is looking at, so they have to be placed after the camera moves
+  // off-frame arrows are pinned to the frame the player is looking at, so they are placed after the camera moved
   markers.update(sim.cars, stage.camera, paused ? 0 : raw);
   // present on the capped cadence (§8.1): the canvas keeps showing the last presented frame between draws
   renderTick++;

@@ -200,6 +200,14 @@ it. That centroid is an **anchor**, then three things act on it (`render/cameraR
 3. **Urgency while off-centre**: while the frame does not hold the lead car, or has drifted more than `camera.centreTolerance` (0.3 m) from the pack's
    centrepoint, the follow runs at `followOmega × emptyFrameUrgency` (7 × 3 /s). A pack strung out across the serpentine changes shape faster than
    ω = 7 /s crosses the desk, and a camera lagging that badly looks like a camera pointed at the wrong place.
+4. **The hold is enforced on the presented target, not just on the aim** (playtest fix, `CameraRig.enforceLeadHold`): after the damped follow, the target is
+   clamped back into the lead car's band with `camera.leadHoldMargin` (0.05 m) of slack. The follow lags the aim it seeks, and the out-of-view rule reads the frame
+   the tick it steps in — at framings where the aim sits on the edge of the lead's band, that lag was enough to spill the lead car over the frame edge. The clamp makes
+   the lead's place on screen an invariant of the frame the player sees. The band itself is the exact mirror of `carIsInFrame` (§5.3): same corners, same margin, and the
+   same height projection — an airborne lead (or one standing on the ruler bridge) reads *higher* on screen, so a band computed from the ground quad can hold a car the
+   frame has already lost. The held set is every car not eliminated and the front car is the **top of the standings, finished included**: the perk belongs to the car
+   leading the race, so when the leader takes the flag while the trailers keep racing for their own positions (§6.2), the camera follows the leader off the line instead
+   of dropping them. `main.ts` runs the rig before the sim substeps, so the sim's out-of-view test always runs against the frame being presented.
 
 The centroid is still the objective; the hold, the lead constraint and the urgency only ever pull it as far as holding the cars requires. **Centring the desk is not part of
 the contract.** Where the two cannot both be satisfied — the grid sits 0.25 m from the desk's left edge (x = −1.55 against the edge at −1.80) while the
@@ -938,6 +946,7 @@ window resizing mid-race changes fairness — resizing during a race is blocked 
 | `camera.deskVoidAllow` | 0 m | when `frameOnDesk` is on: how much of the frame may still hang past a desk edge (§5.1) |
 | `camera.emptyFrameUrgency` | 3× | how much faster the follow runs while the frame does not hold the lead car, or has drifted off the pack centre (§5.2) |
 | `camera.centreTolerance` | 0.30 m | how far the frame may drift from the pack centrepoint before the follow is urged back (§5.2) |
+| `camera.leadHoldMargin` | 0.05 m | slack the presented target keeps inside the lead car's hold band, so follow lag cannot spill the lead over the frame edge (§5.2) |
 | `camera.frameW/frameH` | 1.80 / 1.02 m | fixed ortho frame |
 | `camera.pitch` | 52° | view angle |
 | `camera.backBias` | 0.20 m | extra room behind the leader |

@@ -143,14 +143,15 @@ optionally with `camera.deskVoidAllow` metres of overhang) — it is what remove
 then held the frame in the middle of a pack too wide to frame in the second. The M5 leader-follow rule is the other switch
 (`camera.mode = 'leader'`).
 
-Three playtests, three findings, and one fairness rule, all measured headlessly with `npm run lab -- tools/camera-report.ts` (2 cars, 16:9;
-"no frame-keeping" is the human case — a centreline drive with a wide pace spread):
+Four playtests, four findings, and one fairness rule, all measured headlessly with `npm run lab -- tools/camera-report.ts` (2 cars, 16:9, at the
+game's own interleaving — the rig ticks once per 60 Hz presentation frame and the sim substeps against that frozen frame, which is what
+`main.ts` does; stepping the rig per 1/120 s substep instead hides the follow lag):
 
 | framing | frame filled by desk | frames with **no** car on frame | car 0 / car 1 on frame | target off the pack centre (mean / worst) |
 |---|---|---|---|---|
-| centroid, pack aim + centring + **lead held (live)** | 80 % | **0 %** | **100 %** / 74.3 % | 0.31 / 1.21 m |
+| centroid, pack aim + centring + **lead held (live)** | 81 % | **0 %** | **100 %** / 77.6 % | 0.30 / 1.20 m |
 | centroid, pack aim + centring, lead *not* held (the previous live rule) | 80 % | 0 % | 99.2 % / 74.6 % | 0.31 / 1.21 m |
-| centroid, pack aim + centring, desk limit on | 100 % | 0 % | 100 % / 75.0 % | 0.38 / 1.18 m |
+| centroid, pack aim + centring, desk limit on | 100 % | 0 % | 100 % / 77.6 % | 0.38 / 1.17 m |
 | centroid, pack aim, no centring term | 85 % | 0.16 % | 90.4 % / 83.7 % | — |
 | centroid, bare (no pack aim), desk limit on | 100 % | 10.8 % | 69.8 % / 81.7 % | — |
 | leader, back bias, desk limit on (the M5 rule) | 100 % | 0 % | 100 % / 65.8 % | 0.45 / 0.83 m |
@@ -174,6 +175,14 @@ Three playtests, three findings, and one fairness rule, all measured headlessly 
   with the car count still above the centring term so a trailer is kept with it rather than traded for a better-centred leader. Measured:
   the lead car is on frame **100 %** of its live time (0.00 % off frame over four 4-car bot heats, ~5 000 frames each), and the trailer's
   own frame time is unchanged within a third of a percent. `tools/camera-report.ts` prints the lead's off-frame time for every case.
+- **The lead still went out at slow pace, through three gaps the aim rule left open**: the *presented* target lagged out of the lead's hold band
+  (the aim can sit on the band's edge, the damped follow chases it with lag, and the sim reads the frame frozen at the top of the tick — the lab hid this by
+  stepping the rig per 1/120 s while `main.ts` moves it once per 60 Hz frame); the band ignored car height, so an airborne lead slipped out of a frame the rig
+  believed it held; and the hold dropped the car at the finish line, so a leader who took the flag while trailers kept racing (§6.2) watched the rest of the heat
+  from off frame. The hold is now enforced on the presented target (clamped into the lead's band with `camera.leadHoldMargin` 0.05 m of slack), the band is the exact
+  mirror of `carIsInFrame` including its height projection, the held set is every car not eliminated, and the front car is the top of the standings,
+  **finished included** — the perk follows the leader past the line. Measured at the game's own interleaving: the lead is off frame **0 %** in every framing,
+  while a trailer still drains to one `offscreen` out per heat — the rule outs trailers, never the leader.
 - **At the start line, centring the cars and centring the desk are not the same point, and the spec centres the cars.** The grid sits 0.25 m from the desk's left edge
   (x = −1.55 against the edge at −1.80) and the frame is 1.7–1.9 m across, so a frame centred on the grid shows 0.57 m of void at the left frame edge; centring the
   desk instead would push the cars to −0.73 / −0.53 of the frame width, which is the worse failure. `tools/camera-report.ts` prints the grid case: target exactly on
@@ -186,9 +195,10 @@ displays at its device-pixel buffer size — 1924 × 1242 in a 1283 × 828 windo
 exactly like an off-centre camera.
 
 Elimination rules are unchanged: the out-of-view test still runs against the live camera frame (§5.3), so what the fixed zoom
-punishes is a car that strays far from the *middle* of the pack. With the lead constraint on the aim, the car in front is the one the
+punishes is a car that strays far from the *middle* of the pack. With the lead constraint on the aim *and* the presented target, the car in front is the one the
 frame guarantees, so in practice it is a trailer that runs out of vision — and the grace timer still applies to every live car, leader included,
-so a leader caught by a clamped or aspect-shrunk frame (§5.1) drains its clock like anyone else.
+so a leader caught by a clamped or aspect-shrunk frame (§5.1) drains its clock like anyone else. What the camera can no longer do is *create*
+the drain for the car it promised to hold.
 
 The camera keeps its own hysteresis leader; the standings are ordered by lap progress. Those can be different cars,
 and the HUD gaps, the catch-up assist and bot frame-keeping are all still measured against the leader (§5.2, §5.5, §6.2, §9).

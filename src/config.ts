@@ -114,6 +114,12 @@ export const CFG = {
     emptyFrameUrgency: 3,
     /** how far the frame may drift from the pack's centrepoint before the follow is urged back toward it (§5.2), metres */
     centreTolerance: 0.3,
+    /**
+     * Slack the presented target keeps inside the lead car's hold band (§5.2). The damped follow lags the aim it seeks,
+     * and the sim reads the frame one tick behind the cars; the clamp on the presented target carries this much room so
+     * neither can ever put the lead car over the frame edge. Metres.
+     */
+    leadHoldMargin: 0.05,
     leaderHysteresisGap: 0.12,
     leaderHysteresisTime: 0.4,
   },
