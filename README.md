@@ -268,7 +268,7 @@ second road; that is a map change, so it is an open question (§19.2) rather tha
   infinite extension of a gate line on the far side of the desk).
 - The camera retargets only after a challenger has clearly led (§5.2); a car a whole frame behind reads
   `OFF FRAME` with the drain bar.
-- Sim is deterministic for identical inputs (unit test, and one that replays a struck loose pen step by step). 193 unit tests pass.
+- Sim is deterministic for identical inputs (unit test, and one that replays a struck loose pen step by step). 194 unit tests pass.
 
 ### M4 — stationery, surfaces, jumps (measured headlessly with `tools/heat-report.ts`, seen in Chromium)
 
@@ -412,15 +412,19 @@ second road; that is a map change, so it is an open question (§19.2) rather tha
   a fling only catches the prop up to the car's own speed, and paper falls at 1.6 m/s² instead of 6.5 so a flicked plane actually flies. In a
   4-lap heat the plane travels 4.4 m and the pile 1.8 m with **0 prop hits**; a car driving through the plane ends the run at the same speed as
   the same coast on a bare desk (unit guard).
+- **A flung plane tumbles, then stops tumbling.** Its twist comes only from the sideways part of the pass (`props.debrisFlint` 2.5 — driving straight
+  through it sends it flat), it is clamped to `props.debrisMaxYaw` 6 rad/s and drags out at `props.debrisYawDamp` 4 1/s. Before this there was no drag on
+  a `debris` spin at all, so a plane flicked early in a heat kept winding up for the rest of it: paper behaving like a wheel. Measured: the drawn plane's
+  rotation moves less than 0.02 rad in the last half-second after a fling (unit guard).
 - **Fast cars mount a pen rail** (§8.5): above `props.railMountSpeed` 1.5 m/s of closing speed a rail contact is a kerb — the car keeps
   `railSpeedKeep`, gains `railMountLift × closing` of vertical speed, is not pushed out, and is then *supported* by the rail rather than walled by
   it until it steps off the far end. Below the threshold it is the M4 clip, unchanged, which is what the chute line is tuned around (1.0-1.3 m/s).
-- **Nothing moved the full-pace measurements**: `heat-report` 36.87 s bare / 36.92 s furnished, `modes-report` 41.87 s / 4 finished / 0 falls /
+- **Nothing moved the full-pace measurements**: `heat-report` 36.87 s bare / 36.94 s furnished, `modes-report` 41.87 s / 4 finished / 0 falls /
   0 off-screen outs on both desks, `tuning-report` 100 % × 4 laps 41.5 s with a 10.09 s best lap. Only the 50 % cells shifted, by 0.2 s (67.6 → 67.4 s, best
   lap 16.42 s unchanged), where the seesaw is on the line a wide car uses — see `TUNING_NOTES.md`.
-- **The drawn desk got heavier, a little.** In Chromium `__desk.loop()` now reports 93 draw calls and 3 913 triangles per presented frame
+- **The drawn desk got heavier, a little.** In Chromium `__desk.loop()` now reports 96 draw calls and 3 812 triangles per presented frame
   (from 73 and 3 604), with `rafHz` 165 / `renderSkip` 3 / `presentedFps` 55 unchanged — the three new models are a handful of primitives each.
-- 193 unit tests pass (19 files).
+- 194 unit tests pass (19 files).
 
 ### M6 — game modes (measured headlessly with `tools/modes-report.ts`, flow verified in Chromium)
 

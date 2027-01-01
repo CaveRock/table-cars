@@ -175,6 +175,28 @@ describe('dynamic props (§8.7)', () => {
     expect(sim.propHits).toBe(0); // `debris` is not a contact
   });
 
+  it('a flung plane tumbles and then stops tumbling: it is paper, not a wheel (§8.7)', () => {
+    const sim = heatWith([PLANE]);
+    const car = sim.cars[0]!;
+    car.vx = 1.4;
+    car.speed = 1.4;
+
+    let peakYaw = 0;
+    for (let t = 0; t < 3; t += DT) stepSim(sim, new Map([[car.id, COAST]]), DT, baselineFrame(0, 0));
+    const motion = sim.propMotions.get(PLANE.id)!;
+    peakYaw = Math.abs(motion.yawRate);
+    expect(peakYaw).toBeGreaterThan(0); // the pass twisted it
+    expect(peakYaw).toBeLessThanOrEqual(CFG.props.debrisMaxYaw + 1e-9); // and the tumble is clamped
+
+    let lastRot = motion.rot;
+    for (let t = 0; t < 2; t += DT) {
+      stepSim(sim, new Map([[car.id, COAST]]), DT, baselineFrame(0, 0));
+      expect(Math.abs(motion.yawRate)).toBeLessThanOrEqual(CFG.props.debrisMaxYaw + 1e-9);
+    }
+    expect(Math.abs(motion.yawRate)).toBeLessThan(0.05); // it drags out rather than spinning forever
+    expect(Math.abs(motion.rot - lastRot)).toBeLessThan(0.02); // and the drawn plane stops winding up
+  });
+
   it('the loose stationery is part of the heat, so the same seed drives it the same way twice (§13)', () => {
     const penHeat = () => {
       const sim = heatWith([PEN]);

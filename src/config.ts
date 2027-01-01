@@ -212,6 +212,11 @@ export const CFG = {
     /** how much of the car's speed turns into upward speed, and the much gentler gravity paper falls at (§8.7) */
     debrisLift: 0.25,
     debrisGravity: 1.6,
+    /** how hard a pass twists a plane (the sideways component of the car's velocity), and how fast that tumble drags out */
+    debrisFlint: 2.5,
+    debrisYawDamp: 4,
+    /** the most a flung plane or pile can spin, in rad/s: a plane is not a wheel (§8.7) */
+    debrisMaxYaw: 6,
     /** a dynamic prop that left the desk comes back at its authored spot this many seconds later (§8.7) */
     respawnTime: 5,
     /** seesaw ruler: tilt clamp (6°) and the critically damped return time to flat */

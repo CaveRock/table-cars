@@ -82,7 +82,8 @@ function run(seed: number, pace: number, laps: number) {
         at.z = motion.z;
         stat.topSpeed = Math.max(stat.topSpeed, Math.hypot(motion.vx, motion.vz));
         stat.topTiltDeg = Math.max(stat.topTiltDeg, Math.abs((motion.tilt * 180) / Math.PI));
-        stat.topSpin = Math.max(stat.topSpin, Math.abs(motion.spin));
+        // for a roller this is its rolling spin; for debris it is the tumble, which is the thing that used to never die
+        stat.topSpin = Math.max(stat.topSpin, Math.abs(motion.spin), Math.abs(motion.yawRate));
       }
     }
   }

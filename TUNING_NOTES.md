@@ -5,8 +5,10 @@ Changes to `src/config.ts` values, with the reason (GAME_SPEC §16). Newest mile
 ## M8 dynamic props: the §8.7 line-up, and a pen rail you can ride up onto (`props.*`, `src/sim/props.ts`, `src/sim/state.ts`)
 
 **No existing prop, car or collision value moved.** Every new number below is a new knob for a kind that did not exist before, so the
-full-pace regression set is unchanged: `tools/heat-report.ts` 36.87 s bare / 36.92 s furnished, `tools/modes-report.ts` 41.87 s / 4 finished /
-0 falls / 0 camera outs on both desks, `tools/tuning-report.ts` 100 % × 4 laps 41.5 s / 10.09 s best lap.
+full-pace regression set is unchanged: `tools/heat-report.ts` 36.87 s bare / 36.94 s furnished, `tools/modes-report.ts` 41.87 s / 4 finished /
+0 falls / 0 camera outs on both desks, `tools/tuning-report.ts` 100 % × 4 laps 41.5 s / 10.09 s best lap. (The furnished heat reads 36.94 s rather
+than the 36.92 s the first M8 measurement recorded: damping a flung pencil pile's spin changes where it ends up, which moves one car's route by a
+single 1/120 step. Nothing else in the regression set moved.)
 
 | knob | value | why |
 |---|---|---|
@@ -21,6 +23,7 @@ full-pace regression set is unchanged: `tools/heat-report.ts` 36.87 s bare / 36.
 | `props.debrisFriction` | 6 m/s² | paper drags harder than a pen. Tuned down from 1.2 → 3 → 6 because at the low values the pencil pile ended every heat several metres from where it was authored |
 | `props.debrisFling` | 0.2 | a fling catches the prop up to the car's own speed and no further (the code refuses to push a prop already going as fast as the car). 0.8 flung the plane faster than the car that hit it, which reads as a catapult |
 | `props.debrisLift` / `debrisGravity` | 0.25 / 1.6 m/s² | the plane has to actually fly. At the car's gravity of 6.5 a 0.04 × speed hop was gone in one step; paper falling at 1.6 m/s² gives a flicked plane a visible ~0.4 s of air |
+| `props.debrisFlint` / `debrisYawDamp` / `debrisMaxYaw` | 2.5 / 4 1/s / 6 rad/s | a plane's tumble was undamped: whatever twist a pass left on it stayed on it, so a plane flicked early in a heat wound up and kept spinning for the rest of it, which reads as a wheel rather than paper. The twist now scales the sideways component of the pass (a straight-through hit sends it flat), drags out at 4 1/s, and is clamped at 6 rad/s — about a turn per second at the peak, and gone within a second of landing. Measured peak tumble in real heats: 6.0 rad/s in a 100 % heat, 3.2 rad/s for the plane in a 50 % heat |
 | `props.railMountSpeed` | 1.5 m/s | §8.5's "cars can mount a pen rail if fast", set above the chute line's real closing speeds (1.0-1.3 m/s), so the shortcut keeps the behaviour it was tuned around and only a car arriving too fast pays with a kerb |
 | `props.railMountLift` / `railMountRide` | 0.35 / 0.02 m | the kerb's vertical speed, and how far below a rail's 26 mm top face counts as standing on it rather than hitting it. `railMountRide` has to sit under the rail height — 0.05 (`props.clearance`) would have made every grounded car immune to rails |
 

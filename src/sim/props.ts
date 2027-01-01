@@ -494,6 +494,12 @@ export function stepPropMotions(
       const target = Math.hypot(motion.vx, motion.vz) / radius;
       motion.spin += (target - motion.spin) * Math.min(1, CFG.props.rollerSpinMatch * dt);
       motion.yawRate *= Math.max(0, 1 - CFG.props.rollerYawDamp * dt);
+    } else {
+      // debris has nothing rolling it along, so its tumble is pure drag: paper stops spinning within a moment of landing,
+      // and the tumble is clamped so a plane flicked by a car spins like a plane, not like a wheel
+      motion.yawRate *= Math.max(0, 1 - CFG.props.debrisYawDamp * dt);
+      const max = CFG.props.debrisMaxYaw;
+      motion.yawRate = Math.max(-max, Math.min(max, motion.yawRate));
     }
 
     motion.x += motion.vx * dt;
@@ -574,7 +580,8 @@ export function flingDebris(props: PropDef[], motions: Map<string, PropMotion>, 
       motion.vx += car.vx * fling;
       motion.vz += car.vz * fling;
       motion.vy = Math.max(motion.vy, car.speed * CFG.props.debrisLift); // a paper plane flies, it does not slide
-      motion.yawRate += (car.vx * rightOf(car.heading).x + car.vz * rightOf(car.heading).z) * 4;
+      // the sideways component of the pass is what twists a plane: straight through it and it flies flat
+      motion.yawRate += (car.vx * rightOf(car.heading).x + car.vz * rightOf(car.heading).z) * CFG.props.debrisFlint;
       motion.displaced = true;
     }
   }
