@@ -4,8 +4,10 @@ Changes to `src/config.ts` values, with the reason (GAME_SPEC §16). Newest mile
 
 ## Pace dial on the setup screen (`car.paceMin`, `src/ui/setup.ts`, `src/sim/car.ts`)
 
-**New `car.paceMin: 0.5`** (§14). The setup screen gained a slider whose **top end is the §14 car** — 100 % is
-`car.topSpeed` 2.00 m/s unchanged, so no default heat or existing measurement moves — and whose bottom end is half it.
+**New `car.paceMin: 0.1`** (§14). The setup screen gained a slider whose **top end is the §14 car** — 100 % is
+`car.topSpeed` 2.00 m/s unchanged, so no default heat or existing measurement moves — and whose bottom end is a tenth of it,
+0.20 m/s: a walk, which is as slow as the desk can be run and still be a race (a lap takes ~70 s, so a 4-lap heat at 10 % leans
+on the 120 s cap).
 The option travels as a heat option (`RaceOptions.speedScale` → `sim.speedScale`, clamped to `[car.paceMin, 1]` so the UI
 cannot invent a faster car), the same route the lap goal and desk mode take.
 
@@ -25,9 +27,16 @@ straight and brakes far too late.
 therefore shoves less — a rival closed at under 1.2 m/s is leaned on rather than thrown — which is the right side of the
 trade for the players the dial exists for. Assist still multiplies the heat ceiling (+15 % of it), never the §14 one.
 
-Measured (`tests/pace.test.ts`, 9 cases): half pace reaches 1.00 m/s flat out, the build-up at any moment is ~half the
-full-pace speed, reverse caps at 0.30 m/s, assisted half pace tops out at 1.15 m/s, and a 20 s 2-bot heat at 50 % never
-exceeds 1.00 m/s while still driving. In Chromium the mode strip reads `4 laps · 4 gates · cap 120s · pace 50 % (1.00 m/s)`
+**The bot stuck threshold moves with the dial** (`src/sim/bots.ts`): the §9 anti-stuck rule fires at "under 0.15 m/s for
+`bots.stuckTime`", which is an absolute speed. At 10 % pace a bot's *normal* speed is ~0.18 m/s and its corner speed lower still, so
+every bot in a slow heat read itself as pinned against a prop and reversed for half of every second — measured as a 90 s 2-bot heat
+crawling backwards to progress −1.0 m with a fall. The threshold is now `0.15 × (heat top speed / car.topSpeed)`, unchanged at
+100 % pace, and the same heat runs a clean lap.
+
+Measured (`tests/pace.test.ts`, 10 cases): half pace reaches 1.00 m/s flat out, the build-up at any moment is ~half the
+full-pace speed, reverse caps at 0.30 m/s, assisted half pace tops out at 1.15 m/s, a 20 s 2-bot heat at 50 % never
+exceeds 1.00 m/s while still driving, and a 90 s 2-bot heat at the 10 % floor reaches 0.174 m/s, completes a full 13.2 m lap
+through the hairpins and records 0 falls. In Chromium the mode strip reads `4 laps · 4 gates · cap 120s · pace 50 % (1.00 m/s)`
 and the telemetry peaks at 0.80 m/s through Turn 1.
 
 ## Camera framing fix — the lead car is always on frame (`src/render/cameraRig.ts`)

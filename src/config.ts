@@ -47,11 +47,12 @@ export const CFG = {
     /** The ceiling a heat can be run at (§14). The setup screen's pace slider scales *from* this down to `paceMin`. */
     topSpeed: 2.0,
     /**
-     * The lowest pace the setup screen offers (§12): a fraction of `topSpeed`. Half speed is the point where a
-     * younger or hesitant player can still clear the hairpins — the corner speeds fall with it — without the desk
-     * becoming a crawl.
+     * The lowest pace the setup screen offers (§12): a fraction of `topSpeed`. The slider runs all the way down to a
+     * tenth of the car — 0.20 m/s — which is a walk: every corner on the desk is still drivable (a hairpin at that speed
+     * asks for 0.6 rad/s against the car's 4.4), and it is slow enough for a very young or very hesitant player to keep
+     * both cars on the road. `tests/pace.test.ts` checks a 10 % heat still laps.
      */
-    paceMin: 0.5,
+    paceMin: 0.1,
     accel: 3.2,
     brakeForce: 5.0,
     maxReverse: 0.6,

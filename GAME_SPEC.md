@@ -787,9 +787,9 @@ device-pixel buffer size, and on a scaled display the layout crops the frame, wh
 
 **Setup screen**: title, four slot cards (colour, current source: `Keyboard A` / `Keyboard B` / `Pad 1` /
 `Bot` / `Empty — press a button on a pad`), lap-count selector (1 / 4 / 8; 4 is the ~60 s default), desk-edge
-toggle (`LETHAL` / `SAFE DESK`, §7.6), **pace slider** (`car.paceMin` … 100 % of `car.topSpeed`, default at the top:
-100 % is the §14 car, and dragging it down runs the same handling at a lower speed ceiling for players who find
-2.00 m/s too quick), sound on/off, `RACE` button.
+toggle (`LETHAL` / `SAFE DESK`, §7.6), **pace slider** (`car.paceMin` = 10 % … 100 % of `car.topSpeed`, default at the top:
+100 % is the §14 car, and dragging it down runs the same handling at a lower speed ceiling, all the way to a walking
+0.20 m/s for players who find 2.00 m/s too quick), sound on/off, `RACE` button.
 Keyboard conflict guard: both halves can't be the same key set; `I J K L` is offered as a third option.
 
 **In-race HUD**
@@ -895,7 +895,7 @@ window resizing mid-race changes fairness — resizing during a race is blocked 
 | `physics.dt` | 1/120 | fixed step |
 | `render.maxFps` | 60 | presentation cap (§8.1): `renderer.render` runs once every ⌈display refresh ÷ 60⌉ RAF ticks; the sim, camera follow and input smoothing tick on every RAF tick regardless |
 | `car.topSpeed` | 2.00 m/s | forward limit, and the top of the setup screen's pace slider (§12) |
-| `car.paceMin` | 0.5 | the lowest pace the setup screen offers: a fraction of `car.topSpeed`. A heat at 50 % runs top speed, throttle and braking all at half (§8.3), so it is the same car driven more gently, not a different one |
+| `car.paceMin` | 0.1 | the lowest pace the setup screen offers: a fraction of `car.topSpeed`. The slider runs down to a tenth of the car (0.20 m/s); a heat at any pace runs top speed, throttle, braking and reverse at that fraction (§8.3), so it is the same car driven more gently, not a different one |
 | `car.accel` | 3.20 m/s² | throttle |
 | `car.brake` | 5.00 m/s² | braking |
 | `car.maxReverse` | 0.60 m/s | reverse cap |
@@ -974,7 +974,7 @@ window resizing mid-race changes fairness — resizing during a race is blocked 
 | `bots.shoveWatch` / `bots.shoveClosing` | 0.3 m / 0.25 m/s | a rival closing this fast from this far behind eases the bot's throttle before a corner exit |
 | `bots.aggression` | 0.35 | the seeded dice for "this bot presses rivals' flanks in corners" (§9); never drives into an open edge |
 | `bots.cornerCurvature` | 1.5 m⁻¹ | how tight the corner ahead must be for the flank bias to apply |
-| `bots.stuckTime` / `bots.offFrameStuckTime` / `bots.reverseTime` | 0.9 s / 0.4 s / 0.55 s | pinned at a standstill this long and the bot reverses out rather than grinding a prop forever — faster once it is already off frame, since a parked bot cannot ease itself back (§9) |
+| `bots.stuckTime` / `bots.offFrameStuckTime` / `bots.reverseTime` | 0.9 s / 0.4 s / 0.55 s | pinned at a standstill this long and the bot reverses out rather than grinding a prop forever — faster once it is already off frame, since a parked bot cannot ease itself back (§9). The "at a standstill" speed is 0.15 m/s *of the heat's pace*, so a 10 % heat does not have every bot convinced it is stuck (§12) |
 | `bots.lapTarget` | 15 s | tuning target — the pace the §14 bot block is set to hit |
 
 **Not in `config.ts`**, on purpose: the render layer's art settings — the kerb band and chevron spacing
@@ -997,7 +997,7 @@ not part of the tuning surface.
 
 ## 16. Verification
 
-- **Unit tests** (Vitest) on pure sim: 16 files, 167 tests — `car`, `track`, `props`, `visibility`, `racing`, `kerbs`,
+- **Unit tests** (Vitest) on pure sim: 16 files, 168 tests — `car`, `track`, `props`, `visibility`, `racing`, `kerbs`,
   `collision`, `fall`, `assist`, `camera`, `countdown`, `safeDesk`, `bots`, `gamepad`, `slots`, `pace`. Arc-length
   progress monotonicity; checkpoint/lap counting including reversed traversal and cut laps, and which gate a skipped lap
   actually missed (`car.missedGates`); SAT collision separation
@@ -1032,7 +1032,8 @@ nobody); **bots** (a full 4-lap heat on the furnished lethal desk finishes with 
 never exceeds the cap, a bot passes a stopped rival with **0 contacts**, and the anti-edge intent brakes and turns inward instead
 of accelerating into an open edge; bots are never assisted); **the pace dial** (it defaults to 1 so a plain heat is the §14 car, clamps to
 `[car.paceMin, 1]`, scales top speed / throttle / braking / reverse together at half pace, still respects the assist's +15 % of *that*
-ceiling, and a bot heat run at 50 % never exceeds 1.00 m/s while still driving); **gamepad reads and hot-plug** (standard mapping plus the `A`/`B`/D-pad
+ceiling, a bot heat at 50 % never exceeds 1.00 m/s while still driving, and the 10 % floor still drives a full lap with 0 falls);
+**gamepad reads and hot-plug** (standard mapping plus the `A`/`B`/D-pad
 fallbacks and the steer deadzone, press-a-button claims the lowest open slot, a pad joining while claims are closed stays inert, a
 dropped pad is reported lost); **the M6 line-up** (four defaults, the keyboard conflict guard, and a pad claim that never steals a
 keyboard half).

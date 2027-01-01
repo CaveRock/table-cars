@@ -113,9 +113,13 @@ export function botIntent(
   // car is the one thing that makes the camera leave it behind. Pinned under 0.15 m/s for `bots.stuckTime`,
   // the bot reverses straight out for `bots.reverseTime` and then drives normally again — faster, `bots.offFrameStuckTime`,
   // once the car is already off frame, because the frame-keeping easing cannot do anything to a car that is not moving.
+  //
+  // The 0.15 m/s is a fraction of the §14 car, so it moves with the heat's pace dial (§12): at 10 % pace a bot's *normal*
+  // speed is ~0.18 m/s, and an absolute threshold would have every bot in a slow heat convinced it is pinned and reversing.
+  const stuckSpeed = 0.15 * (topSpeed / CFG.car.topSpeed);
   const unstickAfter = car.onScreen ? B.stuckTime : B.offFrameStuckTime;
   profile.stuckSteps =
-    car.grounded && !car.falling && car.speed < 0.15
+    car.grounded && !car.falling && car.speed < stuckSpeed
       ? profile.stuckSteps + 1
       : Math.max(0, profile.stuckSteps - 6);
   if (profile.stuckSteps > Math.round(unstickAfter / CFG.physics.dt)) {

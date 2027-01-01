@@ -22,9 +22,11 @@ describe('the heat pace dial (§12)', () => {
 
   it('clamps to [car.paceMin, 1]: the slider cannot invent a faster car, nor a stopped one', () => {
     expect(clampSpeedScale(1.4)).toBe(1);
-    expect(clampSpeedScale(0.1)).toBeCloseTo(CFG.car.paceMin, 6);
+    expect(clampSpeedScale(0.02)).toBeCloseTo(CFG.car.paceMin, 6);
+    expect(clampSpeedScale(0.1)).toBeCloseTo(CFG.car.paceMin, 6); // the bottom of the slider is exactly the floor
     expect(createSim(2, 1, undefined, { speedScale: 3 }).speedScale).toBe(1);
     expect(paceFromPercent(350)).toBe(1);
+    expect(paceFromPercent(5)).toBeCloseTo(CFG.car.paceMin, 6);
     expect(paceFromPercent(10)).toBeCloseTo(CFG.car.paceMin, 6);
     expect(paceFromPercent(75)).toBeCloseTo(0.75, 6);
   });
@@ -99,9 +101,29 @@ describe('the heat pace dial (§12)', () => {
     expect(Math.max(...sim.cars.map((car) => car.speed))).toBeGreaterThan(ceiling * 0.9);
   });
 
+  it('the bottom of the slider is still drivable: a 10 % heat gets round the hairpins (§12)', () => {
+    const sim = createSim(2, 11, [], { laps: 4, speedScale: CFG.car.paceMin }); // 0.20 m/s
+    const profiles = createBotProfiles(2, mulberry32(11));
+    let top = 0;
+    for (let t = 0; t < 90; t += DT) {
+      const car = sim.cars[0]!;
+      const intents = new Map(
+        sim.cars.map((c) => [c.id, botIntent(c, profiles[c.id]!, sim.cars, sim.track, undefined, heatTopSpeed(sim))]),
+      );
+      stepSim(sim, intents, DT, baselineFrame(car.pos.x, car.pos.z));
+      for (const c of sim.cars) top = Math.max(top, c.speed);
+    }
+    expect(top).toBeGreaterThan(0.1); // it drives, at the walked pace
+    expect(top).toBeLessThanOrEqual(CFG.car.topSpeed * CFG.car.paceMin + 1e-6);
+    const progress = Math.max(...sim.cars.map((c) => c.progress));
+    expect(progress).toBeGreaterThan(sim.track.length); // a whole lap, hairpins included
+    expect(sim.fellOff).toBe(0);
+  });
+
   it('the read-out says what the slider means: percent and the m/s ceiling (§12)', () => {
     expect(paceLabel(1)).toBe(`100 % · ${CFG.car.topSpeed.toFixed(2)} m/s`);
     expect(paceLabel(0.5)).toBe(`50 % · ${(CFG.car.topSpeed * 0.5).toFixed(2)} m/s`);
+    expect(paceLabel(CFG.car.paceMin)).toBe(`10 % · ${(CFG.car.topSpeed * CFG.car.paceMin).toFixed(2)} m/s`);
   });
 
   it('an idle intent at half pace still cannot exceed the ceiling', () => {
