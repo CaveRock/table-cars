@@ -2,6 +2,35 @@
 
 Changes to `src/config.ts` values, with the reason (GAME_SPEC §16). Newest milestone section first.
 
+## Camera framing fix — the lead car is always on frame (`src/render/cameraRig.ts`)
+
+**No `config.ts` value changed**: this is the aim rule, not a tunable. The pack centroid is still what the frame is held on, but
+`aimAxis` now treats **holding the lead car** (the live car with the highest track progress) as a hard constraint rather than one
+preference among others. Candidate framings that leave the lead out are dropped outright, and the score order went from
+*most cars held → front of the pack held → centred → moves least* to **lead held → most cars held → centred → moves least**.
+Kept the same preference for staying where the frame already is, so a pack too wide for the frame still commits to one side
+instead of flickering and being averaged back into the empty middle.
+
+Why: with the centroid rule alone, a pack the frame cannot hold was scored by **how many cars it held**. Three cars clustered on one
+side of the serpentine beat one car on the other, so the frame could sit on the trailers and put the leader out of vision — which
+removes the whole advantage of leading and lets the leader be eliminated by `out of view` (§5.4) for being in front.
+
+Why it is not leader-follow: the car-count term stays **above** the centring term. A framing that holds the lead *and* a trailer,
+with the lead off-centre, beats a framing that holds the lead alone dead centre, so the trailing cars keep their half of the frame.
+The lead is guaranteed a place in the frame, not the middle of it. The new lead/other hold-band intersection candidates are what make
+that possible: without them the only lead-holding framings left are the lead's own centre and its band edge, both of which drop a
+trailer the frame could have held.
+
+Also `CameraRig.holdsLeadCar` (was `holdsAnyLiveCar`): the `emptyFrameUrgency` kick now fires whenever the frame has the **lead** out,
+not only when it holds nobody, so the follow recovers the lead instead of idling.
+
+Measured (`tools/camera-report.ts`, 2-car heat, 16:9, live rule): lead car **100 %** of its live time on frame (was 99.2 %), trailer
+74.3 % (was 74.6 %) — the trailers are not measurably worse off; `no car on frame` stays 0 %; target off the pack centre stays
+mean 0.31 m / worst 1.21 m. A 4-car bot heat on three seeds shows **0 frames with the lead off frame** out of ~5 000 per heat.
+Guarded by four new cases in `tests/camera.test.ts`: a 3-trailers-vs-1-leader pack holds the leader; a lead-and-trailer framing
+beats a lead-centred-alone framing and lands nearer the two cars' midpoint than the lead; the rig urges back to a lead it has
+lost; and the lead is still held with `camera.frameOnDesk` on. `camera.mode 'leader'` (the M5 rule) is untouched.
+
 ## M6 — game modes
 
 **New `race.countdownTime: 3` / `race.goFlash: 0.7`** (§2). Wall-clock in the app state machine (`src/ui/countdown.ts`), not sim

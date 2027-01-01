@@ -155,6 +155,70 @@ describe('the cars, not the desk, decide where the frame sits (§5.2)', () => {
     expect(aimed.x).toBeCloseTo(1.1, 6);
   });
 
+  it('keeps the lead car inside the frame when the pack is too wide to hold everyone (§5.2)', () => {
+    // three trailers clustered on the left of the desk against a leader on the right: a 1.81 m frame cannot hold both
+    // sides, and the old scoring took the three cars and left the leader out — which is the lead advantage disappearing.
+    const lead = carAt(0, 1.35, -1.0);
+    lead.progress = 40;
+    const second = carAt(1, -1.3, -1.0);
+    second.progress = 39;
+    const third = carAt(2, -1.42, -1.02);
+    third.progress = 38;
+    const fourth = carAt(3, -1.36, -0.9);
+    fourth.progress = 37;
+    const pack = [lead, second, third, fourth];
+
+    const anchor = packOf(pack)!;
+    const aimed = aimAtPack(anchor, anchor, pack, FRAME);
+    expect(carIsInFrame(lead, baselineFrame(aimed.x, aimed.z))).toBe(true);
+  });
+
+  it('holds a trailer with the lead rather than centring the lead alone — the lead is on frame, not in the middle of it', () => {
+    // the anchor sits off to one side of both cars, so a framing near x = 0.85 holds the lead *and* the trailer, while the
+    // framing that centres the lead alone (x = 0.5) holds one car. The car count outranks the centring term.
+    const lead = carAt(0, 0.5, 0);
+    lead.progress = 12;
+    const trailer = carAt(1, 1.7, 0);
+    trailer.progress = 11;
+    const cars = [lead, trailer];
+    const aimed = aimAtPack({ x: 0, z: 0 }, { x: 0, z: 0 }, cars, FRAME);
+
+    expect(heldBy(aimed, cars)).toBe(2);
+    expect(carIsInFrame(lead, baselineFrame(aimed.x, aimed.z))).toBe(true);
+    // and it is not the lead's own centre: the frame sits nearer the two cars' midpoint (1.1) than the lead is
+    expect(Math.abs(aimed.x - 1.1)).toBeLessThan(Math.abs(aimed.x - 0.5));
+  });
+
+  it('runs back to the lead car when the frame has it out', () => {
+    // the rig starts on the pack centre with the lead having run clear of it: with the lead off frame the follow runs at
+    // `camera.emptyFrameUrgency`, so it recovers the lead instead of idling on the empty desk between the cars
+    const lead = carAt(0, 1.2, -1.0);
+    lead.progress = 25;
+    const trailer = carAt(1, -0.9, -0.9);
+    trailer.progress = 24;
+    const cars = [lead, trailer];
+    const rig = new CameraRig();
+    rig.reset(packOf(cars)!.x, packOf(cars)!.z);
+    let target = rig.current();
+    for (let t = 0; t < 30; t += 1 / 60) target = rig.update(cars, lead, FRAME, 1 / 60);
+    expect(carIsInFrame(lead, baselineFrame(target.x, target.z))).toBe(true);
+  });
+
+  it('still holds the lead car when the optional desk-edge limit is on', () => {
+    withDeskLimit(() => {
+      const lead = carAt(0, 1.55, -1.05);
+      lead.progress = 30;
+      const trailer = carAt(1, -1.5, -0.5);
+      trailer.progress = 29;
+      const cars = [lead, trailer];
+      const anchor = packOf(cars)!;
+      const aimed = aimAtPack(anchor, anchor, cars, FRAME);
+      expect(carIsInFrame(lead, baselineFrame(aimed.x, aimed.z))).toBe(true);
+      const { halfX } = frameFootprint(FRAME);
+      expect(aimed.x + halfX).toBeLessThanOrEqual(CFG.desk.halfX + 1e-9);
+    });
+  });
+
   it('moves toward the pack rather than teleporting to it (§5.2)', () => {
     const rig = new CameraRig();
     rig.reset(0, 0);

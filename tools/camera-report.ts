@@ -51,6 +51,8 @@ interface CameraReport {
   targetZRange: [number, number];
   /** fraction of its live time each car spent inside the frame */
   onFrame: string[];
+  /** % of the heat the car at the front of the pack spent OFF frame — the number the lead rule has to hold at 0 (§5.2) */
+  leadOffFrame: string;
   /** % of the heat in which NO live car was on frame — the failure a manual test lands in */
   nobodyHome: string;
   /** how wide the pack got along the desk, and along the depth, in metres */
@@ -83,6 +85,8 @@ function runHeat({ mode, onDesk, keep }: { mode: CameraMode; onDesk: boolean; ke
   let worstVoid = 0;
   let frames = 0;
   let nobodyHome = 0;
+  let leadHome = 0;
+  let leadOut = 0;
   let worstSpread = 0;
   let worstSample = 'none';
   let centreSum = 0;
@@ -146,6 +150,11 @@ function runHeat({ mode, onDesk, keep }: { mode: CameraMode; onDesk: boolean; ke
       }
       if (!live.some((car) => car.onScreen)) nobodyHome++;
 
+      // the lead rule (§5.2): the frame must hold the car at the front of the pack, every frame
+      const front = live.reduce((best, car) => (car.progress > best.progress ? car : best), live[0]!);
+      if (front.onScreen) leadHome++;
+      else leadOut++;
+
       const meanX = live.reduce((s, c) => s + c.pos.x, 0) / live.length;
       const meanZ = live.reduce((s, c) => s + c.pos.z, 0) / live.length;
       const error = Math.hypot(target.x - meanX, target.z - meanZ);
@@ -167,6 +176,7 @@ function runHeat({ mode, onDesk, keep }: { mode: CameraMode; onDesk: boolean; ke
       (car) => `car ${car.id}: ${round(((onFrameTime.get(car.id) ?? 0) / Math.max(1e-6, liveTime.get(car.id) ?? 0)) * 100)} %`,
     ),
     nobodyHome: `${round((nobodyHome / frames) * 100)} % of frames (${round(nobodyHome * DT)} s of ${round(sim.time)} s)`,
+    leadOffFrame: `${round((leadOut / Math.max(1, leadHome + leadOut)) * 100)} % of the heat (${round(leadOut * DT)} s off frame)`,
     packSpread: `${round(worstSpread)} m`,
     centreError: `mean ${round(centreSum / Math.max(1, centreSamples))} m, worst ${round(centreWorst)} m`,
     worstFrame: worstSample,

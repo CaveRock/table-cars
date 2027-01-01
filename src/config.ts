@@ -76,7 +76,8 @@ export const CFG = {
     /**
      * What the frame is held on (§5.2).
      * 'centroid' — the average centrepoint of the cars still racing, biased along the pack's travel, then adjusted so the
-     *              frame actually holds those cars. This is what the game runs: the pack sits in the middle of the frame.
+     *              frame actually holds those cars, never at a framing that leaves the lead car out. This is what the game runs:
+     *              the pack sits in the middle of the frame and the car in front of it is always on screen.
      * 'leader'   — the M5 rule, `leader + backBias + lookahead`, kept so the two framings can be raced against
      *              each other (`README > Camera contract`).
      */
@@ -101,7 +102,7 @@ export const CFG = {
     lookaheadTime: 0.35,
     lookaheadMax: 0.25,
     followOmega: 7,
-    /** how much faster the follow runs while the frame holds nobody racing, or has drifted this far off the pack centre (§5.2) */
+    /** how much faster the follow runs while the frame does not hold the lead car, or has drifted this far off the pack centre (§5.2) */
     emptyFrameUrgency: 3,
     /** how far the frame may drift from the pack's centrepoint before the follow is urged back toward it (§5.2), metres */
     centreTolerance: 0.3,

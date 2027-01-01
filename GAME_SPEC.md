@@ -182,19 +182,24 @@ it. That centroid is an **anchor**, then three things act on it (`render/cameraR
    hang over a desk edge to do it. The frame footprint is still `w` across the desk and `h / sin(pitch)` deep along it, and the limit is
    still implemented — `camera.frameOnDesk = true` pulls the target back inside `desk.halfX − w/2` and `desk.halfZ − h/(2 sin pitch)`,
    which is the comparison mode (§15 playtest notes) rather than the shipped framing.
-2. **Hold the pack, and centre what it holds**: for each live car, the band of targets that puts that car's whole quad inside the frame is computed
+2. **Hold the pack, hold the lead, and centre what it holds**: for each live car, the band of targets that puts that car's whole quad inside the frame is computed
    (the same corners and forgiveness margin `carIsInFrame` uses, §5.3). If the intersection of those bands is reachable,
    take the point in it nearest the anchor. If it is not — two cars on opposite lanes of the serpentine are 2–3 m apart
-   against a 1.81 m frame, so their average *is* the empty desk between them — score the candidate framings by **holds the most cars, then holds
-   the front of the pack, then centres the cars it holds, then moves least** (candidates: the anchor, each car's hold band, each car's own centre, every
-   pair midpoint). Two details matter, both found in playtests: taking the *nearest legal point* parks the held car **against the frame edge**, which is
+   against a 1.81 m frame, so their average *is* the empty desk between them — only the framings that **hold the lead car** (the live car
+   with the highest track progress, §5.2) compete, and inside that set the score runs **holds the most cars, then centres the cars it holds,
+   then moves least** (candidates: the anchor, each car's hold band, each car's own centre, every pair midpoint, and the overlap of the lead's band with
+   every other car's). Holding the lead is a **constraint**, not a preference: being in the lead is worth a guaranteed place in the frame, and the
+   leader can no longer be outed by the camera for being in front of everybody. It is *not* leader-follow — the car count sits above the centring term,
+   so a framing that holds the lead *and* a trailer, with the lead off-centre, beats a framing that holds the lead alone dead centre. The lead is
+   guaranteed a place in the frame, not the middle of it, which is what keeps the trailing cars from being handicapped.
+   Two further details matter, both found in playtests: taking the *nearest legal point* parks the held car **against the frame edge**, which is
    exactly what reads as "the camera is off to one side", and re-picking whichever side is nearest the centroid each step flips the aim side to side,
    which the damped follow averages straight back into the gap.
-3. **Urgency while off-centre**: while the frame holds no live car, or has drifted more than `camera.centreTolerance` (0.3 m) from the pack's
+3. **Urgency while off-centre**: while the frame does not hold the lead car, or has drifted more than `camera.centreTolerance` (0.3 m) from the pack's
    centrepoint, the follow runs at `followOmega × emptyFrameUrgency` (7 × 3 /s). A pack strung out across the serpentine changes shape faster than
    ω = 7 /s crosses the desk, and a camera lagging that badly looks like a camera pointed at the wrong place.
 
-The centroid is still the objective; the hold and the urgency only ever pull it as far as holding the cars requires. **Centring the desk is not part of
+The centroid is still the objective; the hold, the lead constraint and the urgency only ever pull it as far as holding the cars requires. **Centring the desk is not part of
 the contract.** Where the two cannot both be satisfied — the grid sits 0.25 m from the desk's left edge (x = −1.55 against the edge at −1.80) while the
 frame is 1.7–1.9 m across, so a frame centred on the grid necessarily shows ~0.6 m of void on the left — the frame stays centred on the cars and the void
 is accepted (`tools/camera-report.ts` grid case: target = pack centre exactly, both cars at screen fraction ±0.10, 0.57 m of void at the left frame edge).
@@ -223,9 +228,12 @@ once it is roughly **0.70–0.75 m (about 6–7 car lengths) behind the leader**
 gap, plus the 3 s grace, is the tension of the game: you must stay close enough to the leader to survive.
 
 **Under the centroid framing (§5.2) the same test measures a different thing:** the frame is centred on the pack, so a car
-goes out when it strays ~0.7–0.75 m from the *middle of the pack* along the receding axis — which can catch a leader who
-has run clear of the pack just as easily as a trailer. The margin, the drain/recover rates and the grace are unchanged; the
-elimination zone moved with the camera, which is the intended trade for keeping the desk on screen.
+goes out when it strays ~0.7–0.75 m from the *middle of the pack* along the receding axis. The lead constraint is what keeps
+that from catching the leader: the frame is never aimed at a framing that leaves the front of the pack out of it, so in practice the
+car that gets outed is a trailer that has strayed from the pack, not the car at the front of it (`tools/camera-report.ts` reports
+the lead's off-frame time, and a 2-car heat at 16:9 spends 0 % of it with the lead off frame). The margin, the drain/recover rates and
+the grace are unchanged; the elimination zone moved with the camera, which is the intended trade for keeping the desk on screen, and
+§5.4 still applies to every live car — a leader caught by a clamped, aspect-shrunk frame (§5.1) drains its clock like anyone else.
 
 ### 5.4 Out-of-view grace timer
 Per live car, `oov ∈ [0, 3.0]`:
@@ -920,7 +928,7 @@ window resizing mid-race changes fairness — resizing during a race is blocked 
 | `camera.mode` | `centroid` | what the frame is held on: the pack centroid (live) or the M5 leader rule (§5.2) |
 | `camera.frameOnDesk` | `false` | whether the frame is forbidden from hanging off the desk. Off: the cars decide where the frame sits (§5.2) |
 | `camera.deskVoidAllow` | 0 m | when `frameOnDesk` is on: how much of the frame may still hang past a desk edge (§5.1) |
-| `camera.emptyFrameUrgency` | 3× | how much faster the follow runs while the frame holds no live car, or is off the pack centre (§5.2) |
+| `camera.emptyFrameUrgency` | 3× | how much faster the follow runs while the frame does not hold the lead car, or has drifted off the pack centre (§5.2) |
 | `camera.centreTolerance` | 0.30 m | how far the frame may drift from the pack centrepoint before the follow is urged back (§5.2) |
 | `camera.frameW/frameH` | 1.80 / 1.02 m | fixed ortho frame |
 | `camera.pitch` | 52° | view angle |
@@ -981,7 +989,7 @@ not part of the tuning surface.
 
 ## 16. Verification
 
-- **Unit tests** (Vitest) on pure sim: 15 files, 154 tests — `car`, `track`, `props`, `visibility`, `racing`, `kerbs`,
+- **Unit tests** (Vitest) on pure sim: 15 files, 158 tests — `car`, `track`, `props`, `visibility`, `racing`, `kerbs`,
   `collision`, `fall`, `assist`, `camera`, `countdown`, `safeDesk`, `bots`, `gamepad`, `slots`. Arc-length
   progress monotonicity; checkpoint/lap counting including reversed traversal and cut laps, and which gate a skipped lap
   actually missed (`car.missedGates`); SAT collision separation
@@ -1004,7 +1012,10 @@ shipped config runs with the desk-edge limit **off** so the frame follows the pa
 a target back so no side of the frame is void when `camera.frameOnDesk` is on, the grid pack stays inside the frame and the grid aim sits exactly on the pack centrepoint even though that shows void beside
 the desk, the rig eases rather
 than teleports, **the frame never sits in the gap between a too-wide pack** (a 2.7 m split still holds a car, the aim holds a pack
-that fits the frame at its anchor, and it commits to one side of a pack it cannot hold instead of flickering), and
+that fits the frame at its anchor, and it commits to one side of a pack it cannot hold instead of flickering), **the lead car is always on frame**
+(three trailers clustered against one leader still hold the leader; a framing that holds the lead *and* a trailer beats one that centres the lead
+alone and lands nearer the two cars' midpoint than the lead; the rig urges back to a lead it has lost; and the lead is still held with the desk-edge
+limit on), and
 `camera.mode 'leader'` still reproduces the M5 rule); **the countdown window** (`3…2…1…GO` in order, the hand-over to racing,
 reset for the next heat); **SAFE DESK rescues** (a hard crossing rescues and costs speed + grip without any stun, a slow lean on
 an edge is a clamp with no penalty, an airborne overshoot is dragged back over the desk — landing at desk height with the full
@@ -1045,7 +1056,7 @@ keyboard half).
 | Fixed-zoom off-screen feels harsh | Back bias + 6–7 car-length gap + 3 s grace + double-speed recovery + timer pauses on leader change + catch-up assist (§5.5); all tunable from `config.ts` |
 | Catch-up assist masks driving skill or makes comebacks too strong | Assist capped at +15 % speed, requires a > 0.55 m deficit, is visibly tagged (`ASSIST`), switches off inside 0.45 m, and is disabled for the leader. Tune `assist.*` if comebacks dominate results telemetry |
 | Fixed zoom makes a 4-car pack hard to read | Floating colour markers + position numbers, standings gaps, blob shadows, per-car HUD bars |
-| Off-screen elimination favours whoever leads (they can never be outed) | Intended, but tracked: elimination-reason telemetry (how many outs are `offscreen` vs `fell`) to judge whether the map's pacing needs a longer back straight or a wider frame |
+| Off-screen elimination favours whoever leads | Intended, and now explicit in the camera rule: the frame is never aimed at a framing that leaves the lead car out (§5.2). The trailer side is protected against the other half of the same risk — the car-count term still outranks the centring term, so the lead is on frame rather than in the middle of it. Tracked by elimination-reason telemetry (`offscreen` vs `fell`) and `tools/camera-report.ts`, which reports the lead car's off-frame time and each car's share of its live time on frame |
 | Camera pivot changes could unfairly out trailing cars | Hysteresis + ground-projected target + 0.3 s global timer freeze |
 | 3/4 view hides cars behind props | Marker billboards always on top; props authored ≤ 0.14 m tall in racing sectors |
 | Gamepad quirks (mapping names differ across browsers, polling needs interaction) | Standard-mapping fallback + D-pad/`A`/`B` digital fallback + explicit press-a-button attach flow; tested on Chrome/Firefox/Edge/Safari |

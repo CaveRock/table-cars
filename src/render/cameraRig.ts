@@ -130,14 +130,22 @@ function heldBy(target: number, intervals: CarInterval[]): CarInterval[] {
 }
 
 /**
- * Aim one axis at the pack, anchored on `base` (the centroid + travel bias) and never leaving the desk:
+ * Aim one axis at the pack, anchored on `base` (the centroid + travel bias), with the **lead car as a hard constraint**:
+ * the frame is never allowed to sit where it does not hold the front of the pack. Being in the lead is worth a place on
+ * screen (§5.2), and only the lead.
  *
- * 1. if every live car *can* be inside the frame at once, take the point nearest the anchor that does it;
+ * 1. if every live car *can* be inside the frame at once, take the point nearest the anchor that does it — the lead is in
+ *    that band too, so the pack-wide case is centred on the pack exactly as before;
  * 2. if the pack is wider than the frame — two cars on opposite lanes of the serpentine are 2–3 m apart against a
- *    1.8 m frame — the anchor alone would sit in the empty desk between them and put **both** out of vision. Then hold
- *    as many cars as possible, prefer holding the front of the pack, and prefer **staying where the frame already is**:
- *    two sides of a too-wide pack both hold one car, and picking whichever is nearest the centroid each step makes the
- *    aim flip side to side, which the damped follow averages straight back into the empty middle.
+ *    1.8 m frame — the anchor alone would sit in the empty desk between them and put **both** out of vision. Then only the
+ *    framings that **hold the lead car** compete, and inside that set: hold as many other cars as possible, then centre
+ *    the cars held, then stay nearest where the frame already is (two sides of a too-wide pack both hold one car, and
+ *    picking whichever is nearest the centroid each step makes the aim flip side to side, which the damped follow averages
+ *    straight back into the empty middle).
+ *
+ * Ordering the car count *above* the centring term is what stops the rule becoming leader-follow: a framing that holds the
+ * lead *and* a trailer, with the lead off-centre, beats a framing that holds the lead alone dead centre. The lead is
+ * guaranteed a place in the frame, not the middle of it.
  */
 function aimAxis(
   base: number,
@@ -148,6 +156,9 @@ function aimAxis(
 ): number {
   const limit = deskLimit(frameHalf, deskHalf);
   const near = (value: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, value));
+
+  const lead = intervals.find((iv) => iv.front) ?? intervals[0]!;
+  const holdsLead = (value: number): boolean => value >= lead.lo && value <= lead.hi;
 
   const allLo = Math.max(Math.max(...intervals.map((iv) => iv.lo)), -limit);
   const allHi = Math.min(Math.min(...intervals.map((iv) => iv.hi)), limit);
@@ -167,18 +178,27 @@ function aimAxis(
       candidates.push(near((a.center + b.center) / 2, -limit, limit));
     }
   }
+  // The overlap of the lead car's hold band with every other car's, nearest the anchor: the framings that hold the lead
+  // and, wherever that is possible, one more car with it. Without these the only lead-holding candidates left are the
+  // lead's own centre and its band edge, both of which drop a trailer the frame could have held.
+  for (const other of intervals) {
+    if (other === lead) continue;
+    const lo = Math.max(lead.lo, other.lo);
+    const hi = Math.min(lead.hi, other.hi);
+    if (lo <= hi) candidates.push(near(base, Math.max(lo, -limit), Math.min(hi, limit)));
+  }
 
   /**
-   * Holds the most cars; then holds the front of the pack; then **centres the cars it holds** (distance from the target to
-   * the midpoint of the held cars); then stays nearest where the frame already is, so a too-wide pack is committed to one
+   * Holds the lead car; then holds the most cars; then **centres the cars it holds** (distance from the target to the
+   * midpoint of the held cars); then stays nearest where the frame already is, so a too-wide pack is committed to one
    * side rather than flipping and being averaged back into the gap.
    */
   const score = (value: number): [number, number, number, number] => {
     const held = heldBy(value, intervals);
     const centre = held.length === 0 ? value : held.reduce((sum, iv) => sum + iv.center, 0) / held.length;
     return [
+      holdsLead(value) ? 1 : 0,
       held.length,
-      intervals.some((iv) => iv.front && value >= iv.lo && value <= iv.hi) ? 1 : 0,
       Math.abs(value - centre),
       Math.abs(value - current),
     ];
@@ -195,7 +215,7 @@ function aimAxis(
   }
   return best;
 
-  /** more cars held, then the front of the pack held, then the held cars better centred, then less movement */
+  /** the lead car held, then more cars held, then the held cars better centred, then less movement */
   function better(a: number[], b: number[]): boolean {
     for (let i = 0; i < a.length; i++) {
       const sign = i === 2 || i === 3 ? -1 : 1; // lower is better for the centring and movement terms
@@ -210,11 +230,14 @@ interface CarInterval {
   lo: number;
   hi: number;
   center: number;
-  /** the interval belonging to the front of the pack, which the frame prefers to hold when it cannot hold everything */
+  /** the interval belonging to the front of the pack — the car the frame is required to hold (§5.2) */
   front: boolean;
 }
 
-/** The centroid anchor, adjusted so the frame actually holds the cars it is aimed at (§5.2). */
+/**
+ * The aim for both axes: the pack centroid anchor, moved only as far as holding the cars requires, and never to a
+ * framing that leaves the lead car out of the frame (§5.2).
+ */
 export function aimAtPack(
   anchor: CameraTarget,
   current: CameraTarget,
@@ -250,7 +273,8 @@ export class CameraRig {
    * Follow rule (§5.2).
    *
    * `camera.mode = 'centroid'` (the current game) holds the frame on the average centrepoint of the cars still
-   * racing, biased along the pack's travel. `camera.mode = 'leader'` is the M5 rule — leader + back bias +
+   * racing, biased along the pack's travel, and never at a framing that leaves the lead car — the live car with the
+   * highest track progress — out of the frame. `camera.mode = 'leader'` is the M5 rule — leader + back bias +
    * lookahead — kept so the two framings can be raced against each other.
    */
   update(
@@ -267,16 +291,16 @@ export class CameraRig {
       this.target = desired;
       this.primed = true;
     } else {
-      // Critically damped follow, no teleporting. The follow runs faster in the two states where sitting still is the
-      // problem: the frame holds nobody, or it has drifted further from the pack's centrepoint than
-      // `camera.centreTolerance` — a pack strung out across the serpentine changes shape faster than ω = 7 /s crosses
-      // the desk, and a camera that lags that badly reads as "the viewport is off to one side".
+      // Critically damped follow, no teleporting. The follow runs faster in the states where sitting still is the
+      // problem: the frame does not hold the lead car (the one car it must hold), or it has drifted further from the
+      // pack's centrepoint than `camera.centreTolerance` — a pack strung out across the serpentine changes shape faster than
+      // ω = 7 /s crosses the desk, and a camera that lags that badly reads as "the viewport is off to one side".
       const cam = CFG.camera;
       let urgent = false;
       if (cam.mode === 'centroid') {
         const pack = packOf(cars);
         urgent =
-          !this.holdsAnyLiveCar(cars, frame) ||
+          !this.holdsLeadCar(cars, frame) ||
           (pack !== undefined && Math.hypot(this.target.x - pack.x, this.target.z - pack.z) > cam.centreTolerance);
       }
       const omega = cam.followOmega * (urgent ? cam.emptyFrameUrgency : 1);
@@ -287,17 +311,17 @@ export class CameraRig {
     return { x: this.target.x, z: this.target.z };
   }
 
-  /** Is any car still racing fully inside the frame the rig is presenting right now? (§5.3) */
-  private holdsAnyLiveCar(cars: CarState[], frame: FrameSize): boolean {
+  /** Is the car at the front of the pack fully inside the frame the rig is presenting right now? (§5.2, §5.3) */
+  private holdsLeadCar(cars: CarState[], frame: FrameSize): boolean {
     const { halfX, halfZ } = frameFootprint(frame);
+    let lead: CarState | undefined;
     for (const car of cars) {
-      if (car.state !== 'live') continue;
-      const corners = carCorners(car);
-      const x = carInterval(corners, 'x', halfX);
-      const z = carInterval(corners, 'z', halfZ);
-      if (this.target.x >= x.lo && this.target.x <= x.hi && this.target.z >= z.lo && this.target.z <= z.hi) return true;
+      if (car.state === 'live' && (lead === undefined || car.progress > lead.progress)) lead = car;
     }
-    return false;
+    if (!lead) return true; // nobody racing: nothing to hold, nothing to urge back
+    const x = carInterval(carCorners(lead), 'x', halfX);
+    const z = carInterval(carCorners(lead), 'z', halfZ);
+    return this.target.x >= x.lo && this.target.x <= x.hi && this.target.z >= z.lo && this.target.z <= z.hi;
   }
 
   /** The un-smoothed point the rig is aiming at, clamped onto the desk. */
@@ -338,7 +362,7 @@ export class CameraRig {
     }
     // the centroid is the anchor, not a fixed answer: two cars on opposite lanes are ~2 m apart against a 1.8 m
     // frame, and the average of them is the empty desk between them. `aimAtPack` moves the frame the least distance
-    // that still holds the cars it is aimed at.
+    // that still holds the cars it is aimed at, and never leaves the lead car out.
     return aimAtPack({ x, z }, this.target, cars, this.lastFrame);
   }
 
