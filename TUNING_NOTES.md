@@ -2,6 +2,21 @@
 
 Changes to `src/config.ts` values, with the reason (GAME_SPEC §16). Newest milestone section first.
 
+## Presentation cap — `render.maxFps: 60` (§8.1, §14)
+
+Locked the frame rate maximum at 60 fps. The cap gates **only `renderer.render`** in the RAF loop: the fixed-timestep
+sim, keyboard smoothing (`bus.pollAll(dt)` inside the step loop, `dt = 1/120`), the camera follow and the fx layer keep
+ticking on every RAF tick as before. That shape is not an optimisation, it is a fairness decision — the out-of-view test
+is run against the live camera target (`stepSim` receives `cameraFrame`, §5.3), and the rig's damped follow is driven by
+the loop tick, so throttling the *whole* loop would quantise the elimination zone to the presentation rate and make it
+depend on the player's monitor. With the draw-only gate the sim, input feel and camera rules are exactly what they were
+before the cap; only how often a frame reaches the GPU changed.
+
+The RAF rate is measured (smoothed, clamped to 20–400 Hz) and the frame is presented every ⌈RAF rate ÷ 60⌉ ticks, which
+is judder-free: exactly 60 fps on 60 Hz and 120 Hz displays. 60 is not a whole division of 144 or 165 Hz, so on those
+displays a strict ≤ 60 cap presents 48 / 55 fps — the previous README claim of "165 fps in the capture browser"
+becomes 55 there. The telemetry `fps` read-out now reports frames actually presented, not the RAF tick rate.
+
 ## Playtest fix 6 — the canvas was bigger than the window, so the viewport looked off-centre (`render/renderer.ts`)
 
 Fix 5 explained the grid but did not match what the screenshots showed: the cars measured at screen fraction ±0.11 of the frame yet sat visibly right of the

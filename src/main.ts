@@ -218,14 +218,26 @@ if (import.meta.env.DEV) {
 
 let last = performance.now();
 let accumulator = 0;
-let fps = 60;
 let hudClock = 0;
 let lastSteps = 0;
+
+/**
+ * Presentation cap (§8.1): everything above — the fixed-timestep sim, input smoothing, the camera follow and the
+ * out-of-view rule that reads it — ticks on every RAF frame. Only `renderer.render` is gated, on every
+ * ⌈RAF rate ÷ `render.maxFps`⌉-th frame, so the presented frame rate is capped at 60 without the sim rate (and
+ * with it the fairness of the elimination clock, §5.3) ever depending on the monitor's refresh.
+ * `rafHz` is the smoothed RAF tick rate, which is the display's refresh while the tab is visible; it is clamped so
+ * a GC hitch or a tab-return is not mistaken for a 20 Hz monitor.
+ */
+let rafHz = 60;
+let presentedFps = 60;
+let renderTick = 0;
+let lastPresent = performance.now();
 
 function frame(now: number): void {
   const raw = Math.min(0.25, (now - last) / 1000);
   last = now;
-  fps += (1 / Math.max(raw, 1e-4) - fps) * 0.08;
+  rafHz += (Math.min(Math.max(1 / Math.max(raw, 1e-4), 20), 400) - rafHz) * 0.08;
 
   // the out-of-view rule needs the camera the sim is currently presenting (§5.3)
   const cameraFrame = {
@@ -278,7 +290,14 @@ function frame(now: number): void {
   applyCamera(stage.camera, stage.frame, target);
   // off-frame arrows are pinned to the frame the player is looking at, so they have to be placed after the camera moves
   markers.update(sim.cars, stage.camera, paused ? 0 : raw);
-  stage.renderer.render(world.scene, stage.camera);
+  // present on the capped cadence (§8.1): the canvas keeps showing the last presented frame between draws
+  renderTick++;
+  if (renderTick >= Math.max(1, Math.ceil(rafHz / CFG.render.maxFps))) {
+    renderTick = 0;
+    stage.renderer.render(world.scene, stage.camera);
+    presentedFps += (1 / Math.max((now - lastPresent) / 1000, 1e-4) - presentedFps) * 0.1;
+    lastPresent = now;
+  }
 
   hudClock += raw;
   if (hudClock >= 0.05) {
@@ -326,7 +345,7 @@ function frame(now: number): void {
     if (showTelemetry) {
       const telemetryCar = leader ?? raceLeader ?? sim.cars[0];
       hud.updateTelemetry({
-        fps,
+        fps: presentedFps, // what actually reaches the screen; the sim keeps ticking at the RAF/fixed-step rate (§8.1)
         simSteps: lastSteps,
         time: sim.time,
         speed: telemetryCar?.speed ?? 0,

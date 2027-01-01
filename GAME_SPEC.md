@@ -482,7 +482,11 @@ cheap, and makes "shove a rival off a ramp" exactly controllable.
 
 ### 8.1 Time and determinism
 - **Fixed timestep 1/120 s** with an accumulator; max 5 catch-up steps per rendered frame (spiral guard).
-  Rendering is uncapped/RAF, simulation is fixed.
+  The RAF loop ticks at the display's refresh rate and **simulation is fixed** to 1/120 s regardless.
+  **Presentation is capped at 60 fps** (`render.maxFps`, §14): sim stepping, keyboard smoothing, the camera
+  follow and fx run on *every* RAF tick — so the out-of-view rule (§5.3) and input feel never depend on the
+  monitor — and `renderer.render` runs once every ⌈RAF rate ÷ 60⌉ ticks. Exactly 60 fps on 60 Hz and 120 Hz
+  displays; 60 is not a whole division of 144 or 165 Hz, so there the cap presents 48 / 55 fps, evenly spaced.
 - All sim code is pure: `step(state, intents, dt) → state`. Rendering and HUD read state only.
 - **Seeded RNG** (mulberry32, one seed per race) for bot noise, prop jitter, and particles, so a race is
   reproducible for debugging and for physics unit tests.
@@ -819,6 +823,7 @@ window resizing mid-race changes fairness — resizing during a race is blocked 
 | Key | Value | Meaning |
 |---|---|---|
 | `physics.dt` | 1/120 | fixed step |
+| `render.maxFps` | 60 | presentation cap (§8.1): `renderer.render` runs once every ⌈display refresh ÷ 60⌉ RAF ticks; the sim, camera follow and input smoothing tick on every RAF tick regardless |
 | `car.topSpeed` | 2.00 m/s | forward limit |
 | `car.accel` | 3.20 m/s² | throttle |
 | `car.brake` | 5.00 m/s² | braking |

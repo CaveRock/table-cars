@@ -7,6 +7,17 @@ export const CFG = {
     maxStepsPerFrame: 5,
   },
 
+  /**
+   * Presentation cap (§8.1). The loop itself — fixed-timestep sim, keyboard smoothing, camera follow, fx — ticks on
+   * every RAF frame, so the out-of-view rule (§5.3) and input feel never depend on the display's refresh rate.
+   * Only `renderer.render` is gated: one frame every ⌈RAF rate ÷ maxFps⌉ RAF ticks. A 60 is a whole division of a
+   * 60 Hz or 120 Hz display (exactly 60 fps presented); a 144 Hz or 165 Hz display cannot present exactly 60 without
+   * tearing, so there the cap lands on 48 / 55 fps, evenly spaced.
+   */
+  render: {
+    maxFps: 60,
+  },
+
   /** Desk / world scale. 1 unit = 1 metre, desk surface at y = 0. §4 */
   desk: {
     halfX: 1.8,

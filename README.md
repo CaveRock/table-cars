@@ -196,8 +196,10 @@ second road; that is a map change, so it is an open question (§19.2) rather tha
 
 ## Verified (Chromium, dev server)
 
-- 60+ fps render (165 fps in the capture browser), fixed 1/120 s sim stepping, no console errors, in manual and
-  auto-demo runs.
+- Render presentation capped at 60 fps (`render.maxFps`, §8.1): exactly 60 fps on 60/120 Hz displays, 48 on 144 Hz
+  and 55 on the 165 Hz capture browser — 60 is not a whole division of those refresh rates. The sim, camera follow
+  and input smoothing still tick on every RAF frame, so the 1/120 s sim stepping and the out-of-view rules are
+  unaffected. No console errors, in manual and auto-demo runs.
 - Acceleration clamps at 2.00 m/s; hard steering at speed produces measurable lateral slip (`SLIDING`), which
   then scrubs speed and aligns the car back onto its velocity.
 - Brake comes to a stop then reverses, clamped at 0.60 m/s; no steering authority at a standstill.
