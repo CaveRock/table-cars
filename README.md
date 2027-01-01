@@ -399,9 +399,15 @@ second road; that is a map change, so it is an open question (§19.2) rather tha
   that is *rolling* looks like it is rolling.
 - **A pen that leaves the desk is not missing from the map.** Past an edge it is `gone` — parked out of reach, not collidable, not drawn —
   and it is back at its authored pose 5.01 s later with no velocity. In the measured contact it went off 0.43 s after being struck.
-- **The seesaw's tilt is a height** (`ruler-seesaw`, at the near lip of the jump gap). Grounded cars standing off its pivot drive a critically
-  damped tilt clamped to ±6°, returned flat in 0.4 s, and `surfaceHeightAt` reads that tilt, so the end that went down is lower than the end
-  that went up. Measured: 0.87° of tilt in a 50 % heat, 2.03° in a 25 % heat, and the same heat's line never needs the rescue rule.
+- **The seesaw's tilt is a height** (`ruler-seesaw`, at the near lip of the jump gap, clear of the pencils it jumps over). Grounded cars standing
+  off its pivot drive a critically damped tilt clamped to ±6°, returned flat in 0.4 s, and `surfaceHeightAt` reads that tilt, so the end that went
+  down is lower than the end that went up. Measured: 0.67° of tilt in a 50 % heat, 1.70° in a 25 % heat, and the same heat's line never needs the rescue rule.
+  It is drawn as what it is — a 10 mm ruler balanced on a pencil, 22 mm over the desk — because a 10 mm plank lying flat in the gap read as part of the
+  pencil pile it sat half on top of.
+- **Where they stand is a visibility decision, not a free one.** Measured over a 66 s 4-bot heat with the live rig (1.81 × 1.02 m frame): the seesaw is on
+  frame for 30 % of the heat, the paper aeroplane and the pencil case for 10 % each, the loose pens 7 % and 13 %. The two legal spots for a *blocking* prop
+  in that half of the desk are the corners, and a pen moved 0.3 m closer to the lane — still inside the §7.5 centreline guard — took 19 hits in a heat, ate
+  8.48 m of travel out of one pen and put a bot out of frame. Runoff pockets are where a pen belongs; they are seen when a car ends up in one.
 - **The paper aeroplane and the pencil pile never stop a car** (§8.7): `debris` is flung in its own phase rather than resolved as a contact,
   a fling only catches the prop up to the car's own speed, and paper falls at 1.6 m/s² instead of 6.5 so a flicked plane actually flies. In a
   4-lap heat the plane travels 4.4 m and the pile 1.8 m with **0 prop hits**; a car driving through the plane ends the run at the same speed as
@@ -410,8 +416,8 @@ second road; that is a map change, so it is an open question (§19.2) rather tha
   `railSpeedKeep`, gains `railMountLift × closing` of vertical speed, is not pushed out, and is then *supported* by the rail rather than walled by
   it until it steps off the far end. Below the threshold it is the M4 clip, unchanged, which is what the chute line is tuned around (1.0-1.3 m/s).
 - **Nothing moved the full-pace measurements**: `heat-report` 36.87 s bare / 36.92 s furnished, `modes-report` 41.87 s / 4 finished / 0 falls /
-  0 off-screen outs on both desks, `tuning-report` 100 % × 4 laps 41.5 s with a 10.09 s best lap. Only the 50 % cells shifted by 0.1 s, where the
-  seesaw is on the line a wide car uses — see `TUNING_NOTES.md`.
+  0 off-screen outs on both desks, `tuning-report` 100 % × 4 laps 41.5 s with a 10.09 s best lap. Only the 50 % cells shifted, by 0.2 s (67.6 → 67.4 s, best
+  lap 16.42 s unchanged), where the seesaw is on the line a wide car uses — see `TUNING_NOTES.md`.
 - **The drawn desk got heavier, a little.** In Chromium `__desk.loop()` now reports 93 draw calls and 3 913 triangles per presented frame
   (from 73 and 3 604), with `rafHz` 165 / `renderSkip` 3 / `presentedFps` 55 unchanged — the three new models are a handful of primitives each.
 - 193 unit tests pass (19 files).
