@@ -173,6 +173,8 @@ declare global {
       park(x: number, z: number, headingDeg: number): void;
       /** where the frame is sitting right now, and where the cars' average centrepoint is */
       camera(): { targetX: number; targetZ: number; packX: number; packZ: number; w: number; h: number };
+      /** the loop's measured rates: RAF tick rate, presented frame rate, and the render skip the cap chose (§8.1) */
+      loop(): { rafHz: number; presentedFps: number; renderSkip: number };
     };
   }
 }
@@ -213,6 +215,14 @@ if (import.meta.env.DEV) {
         h: stage.frame.h,
       };
     },
+    /** Loop read-out: is the cap skipping draws, and at what measured RAF rate (§8.1)? */
+    loop() {
+      return {
+        rafHz: +rafHz.toFixed(1),
+        presentedFps: +presentedFps.toFixed(1),
+        renderSkip: renderSkip(),
+      };
+    },
   };
 }
 
@@ -233,6 +243,15 @@ let rafHz = 60;
 let presentedFps = 60;
 let renderTick = 0;
 let lastPresent = performance.now();
+
+/**
+ * The skip count needs a little slack below the exact division: a 60 Hz display routinely measures a hair above
+ * 60 (frame pacing jitter, hitch clamps), and `ceil(60.01 / 60) = 2` would halve it to 30 fps. The slack is far
+ * smaller than the distance to the next whole division, so 144/165 Hz still land on 3 ticks (48/55 fps).
+ */
+function renderSkip(): number {
+  return Math.max(1, Math.ceil(rafHz / CFG.render.maxFps - 0.05));
+}
 
 function frame(now: number): void {
   const raw = Math.min(0.25, (now - last) / 1000);
@@ -292,7 +311,7 @@ function frame(now: number): void {
   markers.update(sim.cars, stage.camera, paused ? 0 : raw);
   // present on the capped cadence (§8.1): the canvas keeps showing the last presented frame between draws
   renderTick++;
-  if (renderTick >= Math.max(1, Math.ceil(rafHz / CFG.render.maxFps))) {
+  if (renderTick >= renderSkip()) {
     renderTick = 0;
     stage.renderer.render(world.scene, stage.camera);
     presentedFps += (1 / Math.max((now - lastPresent) / 1000, 1e-4) - presentedFps) * 0.1;

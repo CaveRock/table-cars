@@ -121,7 +121,11 @@ export function updateCarVisual(visual: CarVisual, car: CarState, colour: number
   visual.group.position.set(car.pos.x, car.y, car.pos.z);
   // mesh forward is local -z, sim heading 0 is world -z, so the rotation is negated
   visual.group.rotation.y = -car.heading;
-  visual.frontAxle.rotation.y = car.steerVisual * C.visualSteerAngle;
+  // the wheels need the same negation as the body, applied to the raw steering input (a real car's front wheels
+  // point where the wheel is turned, even in reverse): pressing D must angle them toward world +x — screen right —
+  // the same side the car is turning. Without the negation the axle sits in the negated group frame and steers
+  // the opposite way to the key.
+  visual.frontAxle.rotation.y = -car.steerVisual * C.visualSteerAngle;
 
   // §6.1: an eliminated car is greyed and faded to 35 % — it keeps watching, but it reads as gone
   const gone = car.state === 'out';

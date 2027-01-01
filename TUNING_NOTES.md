@@ -2,6 +2,18 @@
 
 Changes to `src/config.ts` values, with the reason (GAME_SPEC §16). Newest milestone section first.
 
+## Wheel steer fix — the front axle was negated once too few (`render/carMesh.ts`)
+
+The car turned the right way but the front wheels pointed opposite the key. Cause is a frame-convention mismatch, not
+input wiring: the mesh's forward is local −z while the sim heading convention is `forward = (sin h, −cos h)`, so the car
+group rotates `-car.heading` — but the axle took the raw `steerVisual × visualSteerAngle` *inside* that negated group,
+which steers the wheels to the opposite side. `frontAxle.rotation.y` now carries the same negation: pressing `D` angles
+the wheels toward world +x — screen right — the side the car is turning. The input itself was already correct
+(`car.steerVisual = intent.steer` keeps the real-car behaviour: the front wheels point where the wheel is turned, even
+in reverse). Verified in the page against the live module: with `steerVisual = ±1` the wheel forward projects ±0.435
+(= sin 0.45) onto the car's right axis at several headings, and a synthetic-`D` drive turns the car and the wheels the
+same way.
+
 ## Presentation cap — `render.maxFps: 60` (§8.1, §14)
 
 Locked the frame rate maximum at 60 fps. The cap gates **only `renderer.render`** in the RAF loop: the fixed-timestep
@@ -15,7 +27,10 @@ before the cap; only how often a frame reaches the GPU changed.
 The RAF rate is measured (smoothed, clamped to 20–400 Hz) and the frame is presented every ⌈RAF rate ÷ 60⌉ ticks, which
 is judder-free: exactly 60 fps on 60 Hz and 120 Hz displays. 60 is not a whole division of 144 or 165 Hz, so on those
 displays a strict ≤ 60 cap presents 48 / 55 fps — the previous README claim of "165 fps in the capture browser"
-becomes 55 there. The telemetry `fps` read-out now reports frames actually presented, not the RAF tick rate.
+becomes 55 there. The telemetry `fps` read-out now reports frames actually presented, not the RAF tick rate, and
+`__desk.loop()` exposes the measured RAF rate and the chosen skip for checking the cap in the page. The skip counts a
+whole RAF tick with a small slack (`ceil(rafHz / maxFps − 0.05)`): a 60 Hz display routinely measures a hair over 60,
+and a bare `ceil` would then halve it to 30.
 
 ## Playtest fix 6 — the canvas was bigger than the window, so the viewport looked off-centre (`render/renderer.ts`)
 
